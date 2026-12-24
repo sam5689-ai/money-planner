@@ -64,12 +64,15 @@ export function incomeForm(s: PlannerState, today: string, income?: Income): She
       { name: "amount", label: "Amount", type: "money", min: 1, value: income && money(income.amount) },
       { name: "next", label: "Next arrives", type: "date", value: income?.next ?? today, hint: income?.unsure ? "This date is a guess. Saving confirms it." : undefined },
       { name: "repeat", label: "Repeats", type: "select", value: income?.repeat ?? "monthly", options: BILL_OPTIONS },
+      { name: "arrives", label: "On the day", type: "select", value: income?.auto ? "auto" : "ask", options: [{ value: "ask", label: "Ask me if it's arrived" }, { value: "auto", label: "Add it automatically" }],
+        hint: "Automatic suits money that's always the same amount." },
     ],
     onSubmit: (v) => {
       const next = v.next as string;
       const saved: Income = {
         id: income?.id ?? uid(), name: v.name as string, amount: v.amount as number, next, repeat: v.repeat as Repeat,
         day: income && income.next === next ? income.day : dayOf(next),
+        ...(v.arrives === "auto" ? { auto: true } : {}),
       };
       update((x) => ({ ...x, incomes: put(list(x), saved) }), income ? `${saved.name} saved` : `${saved.name} added`);
     },

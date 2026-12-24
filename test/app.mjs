@@ -39,6 +39,12 @@ await p.goto(U+'#debts');out('never clears',await p.getByText("won't clear").cou
 for(const v of V){await p.goto(U+'#'+v);await wait(150)}
 // payday arrives
 await p.clock.setFixedTime(new Date(Date.now()+40*864e5));await p.reload();await p.getByRole('button',{name:'Yes, add it'}).first().click();out('payday',await p.getByText('new pay period has started').count()===1);
+// automatic weekly income
+await p.goto(U+'#bills');await p.getByRole('button',{name:'Add money in'}).click();await p.getByLabel('Where from?').fill('Benefit');await p.getByLabel('Amount').fill('20');await p.getByLabel('Repeats').selectOption('weekly');await p.getByLabel('On the day').selectOption('auto');await p.locator('.mp-sheet [type=submit]').click();
+const came=p.getByRole('button',{name:"Benefit didn't arrive"});out('automatic income added',await came.waitFor().then(()=>true));
+await wait(1200);const got=()=>JSON.parse(store.json).ledger.filter(e=>e.auto).length;out('worked out, not written',got()===0);await p.goto(U+'#overview');await q.fill('milk 1');await q.press('Enter');await wait(1200);out('saved with the next change, once',got()===1);await p.goto(U+'#bills');
+await p.setViewportSize({width:390,height:844});await wait(200);out('fits a phone',(await over(p)).w<=0&&(await over(p)).bad.length===0);if(process.env.SHOT)await p.screenshot({path:process.env.SHOT,fullPage:true});await p.setViewportSize({width:1440,height:900});if(process.env.SHOT)await p.screenshot({path:process.env.SHOT+'2.png',fullPage:true});
+await came.click();out('taken back out',await p.getByText('Benefit taken back out').count()===1);await p.reload();await wait(1200);out('stays out',got()===0&&await came.count()===0);
 // big plan is compressed
 await wait(1200);const s=JSON.parse(store.json);for(let i=0;i<9000;i++)s.ledger.unshift({id:'z'+i,date:'2025-01-01',kind:'adjust',name:'Row '+i,amount:0});store={...store,save:'other',rev:store.rev+5,json:JSON.stringify(s)};await wait(1000);await p.goto(U+'#overview');await q.fill('jam 2');await q.press('Enter');await wait(1500);out('compressed '+(store.gz?.length>>10)+'KB',!!store.gz&&!store.json);await p.reload();await wait(800);out('decompressed',await p.getByText('Jam').count()>0);
 const l=await ctx({},false);await l.goto(U);out('no database: still works',await l.getByText('Start my plan').waitFor().then(()=>true));

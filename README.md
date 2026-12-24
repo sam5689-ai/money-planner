@@ -3,6 +3,7 @@
 A budgeting app that works out what's safe to spend each day after bills, savings goals and debt payments.
 
 - One payday, or several incomes on different dates
+- Regular income that adds itself on the day, or asks first
 - Weekly or monthly budgets; weekly ones scale to the length of the month
 - Bills, goals and debts, with dates to tick off as money moves
 - Reports, light and dark mode, phone and desktop

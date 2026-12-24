@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isPlannerState, localToday, rollMonth, type PlannerState } from "./model";
+import { isPlannerState, localToday, upToDate, type PlannerState } from "./model";
 import { samplePlan } from "./sample";
 
 // The plan is edited as one document. Every change applies on screen at once,
@@ -227,7 +227,7 @@ function showToast(text: string, undoable: boolean) {
 /** Applies a change now and saves it in the background. */
 export function update(change: (s: PlannerState) => PlannerState, message?: string) {
   if (!snap.plan) return;
-  const now = rollMonth(snap.plan, localToday());
+  const now = upToDate(snap.plan, localToday());
   const next = change(now);
   if (next === now) return;
   before = snap.plan;

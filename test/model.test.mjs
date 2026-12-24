@@ -34,3 +34,16 @@ test('weekly budgets',()=>{a.equal(M.weekStart('2026-12-23'),'2026-12-20');a.equ
  for(const [date,amount] of [['2026-12-19',5000],['2026-12-20',7000],['2026-12-23',3000]])s=M.addEntry(s,{date,kind:'spend',name:'x',amount,ref:'g'});
  let b=M.derive(s,T).budgets[0];a.equal(b.week.spent,10000);a.equal(b.week.left,30000);a.equal(b.spent,15000);a.equal(b.week.end,'2026-12-26');
  s=M.moveBudget(M.rollMonth(s,T),"g","p",2000,T);a.equal(M.derive(s,T).budgets[0].week.left,28000);a.equal(M.derive(s,'2026-12-27').budgets[0].week.left,40000)});
+test('automatic income',()=>{const w={...inc('cb',2500,'2026-12-22'),repeat:'weekly',auto:true};const s={...base(),opening:10000,incomes:[w,inc('a',50000,'2027-01-10')]};
+ a.equal(M.upToDate(s,'2026-12-21').ledger.length,0);
+ // three weeks away: each payment lands on its own date, and doing it again changes nothing
+ const u=M.upToDate(s,'2027-01-06');a.deepEqual(u.ledger.map(e=>e.date),['2026-12-22','2026-12-29','2027-01-05']);a.equal(u.incomes[0].next,'2027-01-12');a.equal(M.upToDate(u,'2027-01-06'),u);a.deepEqual(M.upToDate(s,'2027-01-06'),u);
+ a.equal(M.derive(s,'2027-01-06').bank,17500);a.equal(M.derive(s,'2027-01-06').incomeWaiting.length,0);a.ok(M.isPlannerState(JSON.parse(JSON.stringify(u))));
+ // one that never came stays gone, and the next still arrives
+ const r=M.removeEntry(u,u.ledger[2].id);a.equal(M.upToDate(r,'2027-01-06').ledger.length,2);a.equal(M.upToDate(r,'2027-01-12').ledger.at(-1).date,'2027-01-12');
+ // ticked early, then unticked: due again
+ const early=M.receiveIncome(u,'cb',2500,'2027-01-06');a.equal(M.upToDate(early,'2027-01-12').ledger.length,4);a.equal(M.removeEntry(early,early.ledger.at(-1).id).incomes[0].next,'2027-01-12');
+ // the same payment is never added twice, even if its date is put back
+ a.equal(M.upToDate({...u,incomes:[w]},'2027-01-06').ledger.length,3);
+ for(const x of [{unsure:true},{next:'2020-01-01'},{auto:undefined},{done:true}])a.equal(M.upToDate({...s,incomes:[{...w,...x}]},'2027-01-06').ledger.length,0);
+ a.equal(M.upToDate({...s,incomes:[{...w,repeat:'once'}]},'2027-01-06').ledger.length,1);a.ok(!M.isPlannerState({...s,incomes:[{...w,auto:'yes'}]}))});

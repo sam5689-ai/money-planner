@@ -456,9 +456,15 @@ export function Bills({ s, d, open }: ViewProps) {
       </Card>
       <div className="w5"><BankCard s={s} d={d} title="Bank after bills" /></div>
       <Card icon="line" title="Money in" className="w12" aside={<button className="mp-btn mp-btn-small" onClick={() => open(incomeForm(s, d.today))}><Icon name="plus" size={14} /> Add money in</button>}>
-        <ul className="mp-bills cols">{(s.incomes?.length ? [...s.incomes].filter((i) => !i.done).sort((a, b) => a.next.localeCompare(b.next)) : []).map((i) => (
-          <li key={i.id}><button className="mp-name" onClick={() => open(incomeForm(s, d.today, i))}><span><b>{i.name} <Icon name="edit" size={13} /></b><small><DateTag date={i.next} today={d.today} unsure={i.unsure} /></small></span></button><span>+{gbp(i.amount)}</span><PayBill item={{ bill: i, date: i.next, kind: "income" }} /></li>
-        ))}</ul>
+        <ul className="mp-bills cols">{[...(s.incomes ?? [])].filter((i) => !i.done).sort((a, b) => a.next.localeCompare(b.next)).map((i) => {
+          const last = i.auto ? s.ledger.findLast((e) => e.auto && e.ref === i.id && diffDays(e.date, d.today) <= 31) : undefined;
+          return (
+            <li key={i.id}><div>
+              <button className="mp-name" onClick={() => open(incomeForm(s, d.today, i))}><span><b>{i.name} <Icon name="edit" size={13} /></b><small><DateTag date={i.next} today={d.today} unsure={i.unsure} />{i.auto && ", automatic"}</small></span></button>
+              {last && <small className="mp-came">Added {relativeDay(last.date, d.today).replace("Today", "today").replace("Yesterday", "yesterday")} <button className="mp-link" aria-label={`${i.name} didn't arrive`} onClick={() => update((x) => removeEntry(x, last.id), `${i.name} taken back out. ${gbp(last.amount)} left the bank.`)}>Didn&apos;t arrive?</button></small>}
+            </div><span>+{gbp(i.amount)}</span><PayBill item={{ bill: i, date: i.next, kind: "income" }} /></li>
+          );
+        })}</ul>
         {!d.multi && <p className="mp-sub">{gbp(s.pay.amount)} on payday, {shortDate(s.pay.next)}. Paid by more than one person or on more than one date? Add the others here.</p>}
       </Card>
       <Card icon="bills" title="All bills" className="w8" aside={<Pill>{gbp(monthly)} a month</Pill>}>

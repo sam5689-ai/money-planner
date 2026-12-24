@@ -1,7 +1,7 @@
 
 import { createRoot } from "react-dom/client";
 import { useMemo, useState, type ComponentType } from "react";
-import { derive, newPlan, rollMonth, type PayRepeat } from "./model";
+import { derive, newPlan, upToDate, type PayRepeat } from "./model";
 import { defaultPayday } from "./sample";
 import { payFields, settingsForm } from "./forms";
 import { closeSample, create, openSample, resolveConflict, toggleTheme, undo, useHash, usePlanner, useTheme, useToday, type Sync } from "./store";
@@ -24,7 +24,7 @@ function PlannerPage() {
   const today = useToday();
   const hash = useHash();
   const [sheet, setSheet] = useState<SheetSpec | null>(null);
-  const plan = useMemo(() => snap.plan && rollMonth(snap.plan, today), [snap.plan, today]);
+  const plan = useMemo(() => snap.plan && upToDate(snap.plan, today), [snap.plan, today]);
   const d = useMemo(() => (plan ? derive(plan, today) : null), [plan, today]);
   const view = VIEWS.find((v) => v.id === hash) ?? VIEWS[0];
 

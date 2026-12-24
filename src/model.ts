@@ -19,6 +19,8 @@ export interface Entry {
   due?: string;
   /** For paydays: the pay period as it was before, so undoing can put it back. */
   prev?: { start: string; next: string };
+  /** Added by itself on its due date, so removing it means it never came. */
+  auto?: boolean;
 }
 
 export interface Budget { id: string; name: string; limit: number; color: number;
@@ -35,7 +37,10 @@ export interface Bill {
   unsure?: boolean;
 }
 /** One regular source of money, when there's more than a single payday. */
-export type Income = Bill;
+export interface Income extends Bill {
+  /** Goes into the bank on its date without asking. */
+  auto?: boolean;
+}
 export interface Goal { id: string; name: string; target: number; before: number; perPay: number }
 export interface Debt { id: string; name: string; original: number; before: number; apr: number; perPay: number;
   note?: string;
@@ -131,6 +136,33 @@ export function rollMonth(s: PlannerState, today: string): PlannerState {
   if (s.pay.start === start && s.pay.amount === amount && s.pay.day === 1 && s.pay.every === "monthly") return s;
   return { ...s, pay: { start, next: addMonths(start, 1), amount, every: "monthly", day: 1 } };
 }
+
+/**
+ * Adds automatic income that has come due. Worked out afresh from the dates
+ * each time, with an id made from the date, so two devices always agree and
+ * nothing is added twice. Guessed dates, and dates over a year old (more
+ * likely a typing slip), still ask.
+ */
+function arrive(s: PlannerState, today: string): PlannerState {
+  const oldest = addMonths(today, -12);
+  const ready = (i: Income) => i.auto && !i.done && !i.unsure && i.next <= today && i.next >= oldest;
+  if (!s.incomes?.some(ready)) return s;
+  const have = new Set(s.ledger.map((e) => e.id));
+  const added: Entry[] = [];
+  const incomes = s.incomes.map((income) => {
+    let i = income;
+    while (ready(i)) {
+      const id = `${i.next}-${i.id}`.slice(0, 40);
+      if (!have.has(id)) added.push({ id, date: i.next, kind: "income", name: i.name, amount: i.amount, ref: i.id, due: i.next, auto: true });
+      i = moveOn(i);
+    }
+    return i;
+  });
+  return { ...s, incomes, ledger: [...s.ledger, ...added.sort((a, b) => a.date.localeCompare(b.date))] };
+}
+
+/** The plan as it stands today: automatic income in, and on to the current month. */
+export const upToDate = (s: PlannerState, today: string) => rollMonth(arrive(s, today), today);
 
 // ---------- money ----------
 
@@ -250,7 +282,7 @@ function lowPoint(bank: number, items: DueBill[], today: string, end: string) {
 }
 
 export function derive(raw: PlannerState, today: string) {
-  const s = rollMonth(raw, today);
+  const s = upToDate(raw, today);
   const multi = hasIncomes(s);
   const bank = s.opening + sum(s.ledger, signed);
   const { start, next: periodEnd } = s.pay;
@@ -468,14 +500,14 @@ export function getPaid(s: PlannerState, amount: number, today: string): Planner
   return { ...paid, pay: { ...s.pay, start: date, next: step(next, every, day) } };
 }
 
-/** Removes an entry and puts back whatever it had moved on (a bill's due date, the pay period). */
+/** Removes an entry and puts back whatever it had moved on (a bill's due date, the pay period). Automatic income stays moved on, or it would come straight back. */
 export function removeEntry(s: PlannerState, id: string): PlannerState {
   const e = s.ledger.find((x) => x.id === id);
   if (!e) return s;
   const ledger = s.ledger.filter((x) => x.id !== id);
   let { bills, pay, incomes, debts } = s;
   const latest = !ledger.some((x) => x.kind === e.kind && x.ref === e.ref && (x.due ?? "") > (e.due ?? ""));
-  if (e.kind === "income" && e.due && latest) incomes = incomes?.map((i) => (i.id === e.ref ? { ...i, next: e.due!, done: false } : i));
+  if (e.kind === "income" && e.due && latest && !e.auto) incomes = incomes?.map((i) => (i.id === e.ref ? { ...i, next: e.due!, done: false } : i));
   if (e.kind === "debt" && e.due && latest) debts = debts.map((x) => (x.id === e.ref ? { ...x, next: e.due } : x));
   if (e.kind === "bill" && e.due && !ledger.some((x) => x.kind === "bill" && x.ref === e.ref && (x.due ?? "") > e.due!)) {
     bills = bills.map((b) => (b.id === e.ref ? { ...b, next: e.due!, done: false } : b));
@@ -538,6 +570,7 @@ const date = (x: unknown) =>
 const day = (x: unknown) => int(x) && (x as number) >= 1 && (x as number) <= 31;
 const list = (x: unknown, max: number, ok: (o: Obj) => boolean) =>
   Array.isArray(x) && x.length <= max && x.every((o) => isObj(o) && ok(o));
+const flag = (x: unknown) => x === undefined || typeof x === "boolean";
 const named = (o: Obj) => str(o.id, 40) && str(o.name);
 const extra = (o: Obj) => (o.note === undefined || str(o.note, 300)) && (o.unsure === undefined || typeof o.unsure === "boolean");
 const PAY_REPEATS = ["weekly", "fortnightly", "fourweekly", "monthly"];
@@ -553,7 +586,7 @@ export function isPlannerState(x: unknown): x is PlannerState {
     PAY_REPEATS.includes(x.pay.every as string) &&
     list(x.budgets, MAX_BUDGETS, (o) => named(o) && pos(o.limit) && pos(o.color) && (o.weekly === undefined || typeof o.weekly === "boolean")) &&
     list(x.shifts, 5000, (o) => date(o.period) && str(o.from, 40) && str(o.to, 40) && pos(o.amount) && (o.week === undefined || date(o.week))) &&
-    list(x.bills, 500, isBill) && (x.incomes === undefined || list(x.incomes, 100, isBill)) &&
+    list(x.bills, 500, isBill) && (x.incomes === undefined || list(x.incomes, 100, (o) => isBill(o) && flag(o.auto))) &&
     (x.needsBank === undefined || typeof x.needsBank === "boolean") &&
     list(x.goals, 200, (o) => named(o) && pos(o.target) && int(o.before) && pos(o.perPay)) &&
     list(x.debts, 200, (o) => named(o) && extra(o) && (o.group === undefined || str(o.group, 40)) &&
@@ -561,7 +594,7 @@ export function isPlannerState(x: unknown): x is PlannerState {
       typeof o.apr === "number" && o.apr >= 0 && o.apr <= 1000) &&
     list(x.ledger, 50_000, (o) => named(o) && date(o.date) && KINDS.includes(o.kind as string) &&
       (o.kind === "adjust" ? int(o.amount) : pos(o.amount)) &&
-      (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
+      flag(o.auto) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
       (o.prev === undefined || (isObj(o.prev) && date(o.prev.start) && date(o.prev.next))))
   );
 }
