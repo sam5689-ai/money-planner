@@ -314,7 +314,7 @@ body { margin: 0; }
 .mp-photo img { width: 100%; max-height: 62dvh; object-fit: contain; border-radius: 14px; background: var(--soft); }
 .mp-at { scroll-margin: 130px 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 14px; padding: 12px 4px !important; }
 .mp-at b { font-size: 20px; }
-.mp .mp-shops button { text-align: left; padding-block: 7px; } .mp-shops small { display: block; color: var(--ink-2); font-weight: 400; }
+.mp-legend.mp-shops button { padding-block: 8px !important; } .mp-shops small { display: block; color: var(--ink-2); font-weight: 400; }
 .mp-sheet::backdrop { background: rgba(12, 8, 36, .5); backdrop-filter: blur(3px); }
 .mp-sheet form { padding: 24px; display: grid; gap: 14px; }
 .mp-sheet h2 { font-size: 22px; }
