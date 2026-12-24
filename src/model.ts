@@ -23,6 +23,8 @@ export interface Entry {
   account?: string;
   /** For money moved between accounts: where it went. */
   to?: string;
+  /** The kept photo of its receipt. */
+  photo?: string;
   /** Added by itself on its due date, so removing it means it never came. */
   auto?: boolean;
 }
@@ -721,7 +723,7 @@ export function isPlannerState(x: unknown): x is PlannerState {
       typeof o.apr === "number" && o.apr >= 0 && o.apr <= 1000) &&
     list(x.ledger, 50_000, (o) => named(o) && date(o.date) && KINDS.includes(o.kind as string) &&
       (o.kind === "adjust" ? int(o.amount) : pos(o.amount)) &&
-      flag(o.auto) && place(o.account) && place(o.to) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
+      flag(o.auto) && place(o.account) && place(o.to) && (o.photo === undefined || (typeof o.photo === "string" && /^[\w-]{1,64}$/.test(o.photo))) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
       (o.prev === undefined || (isObj(o.prev) && date(o.prev.start) && date(o.prev.next))))
   );
 }

@@ -4,6 +4,7 @@ import { useMemo, useState, type ComponentType } from "react";
 import { derive, hasAccounts, newPlan, upToDate, type PayRepeat } from "./model";
 import { defaultPayday } from "./sample";
 import { payFields, settingsForm } from "./forms";
+import { Receipts } from "./receipts";
 import { closeSample, create, openSample, resolveConflict, toggleTheme, undo, useHash, usePlanner, useTheme, useToday, type Sync } from "./store";
 import { Fields, Icon, Sheet, readFields, type Field, type SheetSpec } from "./ui";
 import { Accounts, ShortBanner, Bills, Budgets, Debts, Goals, Overview, BankBanner, IncomeBanner, PaydayBanner, Reports, Spending, type ViewProps } from "./views";
@@ -25,6 +26,7 @@ function PlannerPage() {
   const today = useToday();
   const hash = useHash();
   const [sheet, setSheet] = useState<SheetSpec | null>(null);
+  const [scan, setScan] = useState<File[] | null>(null);
   const plan = useMemo(() => snap.plan && upToDate(snap.plan, today), [snap.plan, today]);
   const d = useMemo(() => (plan ? derive(plan, today) : null), [plan, today]);
   const view = VIEWS.find((v) => v.id === hash) ?? VIEWS[0];
@@ -43,7 +45,7 @@ function PlannerPage() {
       </div>
     );
   }
-  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared };
+  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared, scan: setScan };
   return (
     <div className="mp" data-theme={theme}>
       <a href="#overview" className="mp-home" aria-label="Money Planner">£</a>
@@ -68,6 +70,7 @@ function PlannerPage() {
         <div key={view.id} className="mp-view"><view.View {...props} /></div>
       </main>
       {sheet && <Sheet spec={sheet} onClose={() => setSheet(null)} />}
+      {scan && <Receipts s={plan} today={today} sample={snap.sample} files={scan} onClose={() => setScan(null)} />}
       <div className="mp-toasts" aria-live="polite">
         {snap.toast && <div key={snap.toast.key} className="mp-toast">{snap.toast.text}{snap.toast.undo && <button onClick={undo}>Undo</button>}</div>}
       </div>

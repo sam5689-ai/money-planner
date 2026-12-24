@@ -3,14 +3,16 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   comesIn, isAway, sendTransfer, transfersOf, accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
   monthYear, moveBudget, MONTHLY_SHARE, nthPayday, payDebt, receiveIncome, setBank, toPence, parseQuick, payBill, relativeDay, removeEntry, setAside, shortDate, simulateDebt, tightest,
-  type BudgetView, type Derived, type DueBill, type Finish, type PlannerState,
+  type Entry, type BudgetView, type Derived, type DueBill, type Finish, type PlannerState,
 } from "./model";
 import { Donut, LineChart, Ring, Water, type Point, type Slice } from "./charts";
 import { accountForm, assignForm, findTransfer, regularForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
+import { PhotoView, ScanButton } from "./receipts";
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
-export interface ViewProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void; shared?: boolean }
+export interface PartProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void; shared?: boolean }
+export interface ViewProps extends PartProps { scan: (files: File[]) => void }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const add = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -36,7 +38,7 @@ const words = (d: Derived) => (d.multi ? { one: "month", many: "months" } : { on
 
 // ---------- Overview ----------
 
-function QuickAdd({ s, d }: ViewProps) {
+function QuickAdd({ s, d, scan }: ViewProps) {
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -64,6 +66,7 @@ function QuickAdd({ s, d }: ViewProps) {
       <small id="quick-note" className={error ? "mp-error" : undefined}>
         {error ? "Type a name and an amount, like coffee 4.50" : "Start with + for money coming in"}
       </small>
+      <ScanButton onPick={scan} />
       {hasAccounts(s) && <label className="mp-from">Account <select aria-label="Account" value={account} onChange={(e) => setChosen(e.target.value)}>{s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
     </form>
   );
@@ -296,7 +299,8 @@ export function PaydayBanner({ s, d, open }: ViewProps) {
 
 // ---------- Spending ----------
 
-export function Spending({ s, d }: ViewProps) {
+export function Spending({ s, d, scan }: ViewProps) {
+  const [photo, setPhoto] = useState<Entry | null>(null);
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -320,7 +324,8 @@ export function Spending({ s, d }: ViewProps) {
   });
   const average = days.length > 0 ? Math.round(d.spent / days.length / 100) * 100 : 0;
   return <>
-    <Headline main={d.spent ? `${gbp(d.spent)} spent since ${shortDate(d.start)}.` : "Nothing spent yet."} aside={groups[0] && `Mostly ${groups[0].id === "none" ? "outside a budget" : groups[0].name.toLowerCase()}.`}
+    {photo && <PhotoView entry={photo} onClose={() => setPhoto(null)} />}
+    <Headline action={<ScanButton onPick={scan} className="mp-btn" />} main={d.spent ? `${gbp(d.spent)} spent since ${shortDate(d.start)}.` : "Nothing spent yet."} aside={groups[0] && `Mostly ${groups[0].id === "none" ? "outside a budget" : groups[0].name.toLowerCase()}.`}
       facts={[<><b>{gbp(average)}</b> a day so far</>, <><b>{gbp(d.perDay)}</b> a day from here</>, d.multi ? <><b>{plural(diffDays(d.today, s.pay.next), "day")}</b> left this month</> : <><b>{plural(d.daysLeft, "day")}</b> to payday</>]} />
     <div className="mp-grid">
       <Card tone="rose" icon="line" title="Adding up" className="w8">
@@ -338,7 +343,7 @@ export function Spending({ s, d }: ViewProps) {
             <li key={e.id}>
               <input type="date" value={e.date} max={d.today} aria-label={`Date for ${e.name}`} disabled={e.kind !== "spend"}
                 onChange={(ev) => { const v = ev.target.value; if (v && v <= d.today && v >= "2000-01-01") update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, date: v } : o)) })); }} />
-              <div className="mp-what"><b>{e.name}</b>{hasAccounts(s) && e.account && (e.kind === "spend" && accountName(s, e.account) ? (
+              <div className="mp-what"><b>{e.name}</b>{e.photo && <button className="mp-link" aria-label={`Receipt for ${e.name}`} onClick={() => setPhoto(e)}><Icon name="spending" size={14} />Receipt</button>}{hasAccounts(s) && e.account && (e.kind === "spend" && accountName(s, e.account) ? (
                 <select value={e.account} aria-label={`Account for ${e.name}`} onChange={(ev) => { const account = ev.target.value; update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, account } : o)) })); }}>
                   {s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
               ) : e.kind !== "move" && <small>{accountName(s, e.account) ?? "Removed account"}</small>)}</div>
@@ -432,7 +437,7 @@ export function Accounts({ s, d, open }: ViewProps) {
 }
 
 /** Whether a separate account pays for itself, and what it needs if not. */
-function AwayCard({ a, s, d, open }: ViewProps & { a: Derived["accounts"][number] }) {
+function AwayCard({ a, s, d, open }: PartProps & { a: Derived["accounts"][number] }) {
   const { income, sent, out } = a.usual;
   const left = income + sent - out;
   const fix = topUp(d, a);
@@ -579,7 +584,7 @@ export function Bills({ s, d, open }: ViewProps) {
   </>;
 }
 
-function BillList({ title, total, items, s, d, open }: ViewProps & { title: string; total?: number; items: DueBill[] }) {
+function BillList({ title, total, items, s, d, open }: PartProps & { title: string; total?: number; items: DueBill[] }) {
   return <div>
     <h3>{title}{total !== undefined && <b>{gbp(total)}</b>}</h3>
     {items.length ? <ul className={d.multi ? "mp-bills cols" : "mp-bills"}>{items.map((b, i) => (

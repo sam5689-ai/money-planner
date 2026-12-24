@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { isPlannerState, localToday, upToDate, type PlannerState } from "./model";
 import { merge } from "./merge";
+import type { Photos, Sample } from "./scan";
 import { samplePlan } from "./sample";
 
 // The plan is edited as one document. Every change applies on screen at once,
@@ -34,7 +35,8 @@ interface Doc {
   onSnapshot(next: (s: Snap) => void, error: (e: { code?: string }) => void): () => void;
 }
 interface User { id(): Promise<string | null>; isOwner?(): Promise<boolean | null>; canEdit?(): Promise<boolean | null> }
-interface Claude { use(name: "db"): Promise<{ doc(path: string): Doc } | null>; use(name: "user"): Promise<User | null> }
+interface Claude { use(name: "db"): Promise<{ doc(path: string): Doc } | null>; use(name: "user"): Promise<User | null>;
+  use(name: "sample"): Promise<Sample | null>; use(name: "assets"): Promise<Photos | null> }
 declare global { interface Window { claude?: Claude } }
 
 /** What's stored: `rev` counts saves, `save` names the save that wrote it. */
