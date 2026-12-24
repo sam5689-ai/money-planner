@@ -1,6 +1,6 @@
 import {
-  MAX_ACCOUNTS, MAX_BUDGETS, accountFor, accountName, gbp, hasAccounts, removeAccount, saveAccount, transfer, dayOf, freeColor, setBank, step, uid,
-  hasIncomes, type Account, type AccountView, type Bill, type Budget, type Income, type DebtView, type Derived, type GoalView, type PayRepeat, type PlannerState, type Repeat,
+  addDays, isAway, transfersOf, MAX_ACCOUNTS, MAX_BUDGETS, accountFor, accountName, gbp, hasAccounts, removeAccount, saveAccount, transfer, dayOf, freeColor, setBank, step, uid,
+  hasIncomes, type Account, type AccountView, type Bill, type Budget, type Income, type DebtView, type Derived, type GoalView, type PayRepeat, type PlannerState, type Repeat, type Transfer,
 } from "./model";
 import { say, update } from "./store";
 import type { Field, SheetSpec, Values } from "./ui";
@@ -230,9 +230,12 @@ export function accountForm(s: PlannerState, today: string, account?: AccountVie
       { name: "name", label: "Name", type: "text", value: account?.name },
       { name: "balance", label: "In it now", type: "money", allowNegative: true, value: account && money(account.balance),
         hint: !hasAccounts(s) ? "Your accounts added together become your bank total, in place of the single balance." : account ? "Correct this from your banking app now and then" : "Use a minus if it's overdrawn" },
+      // One account always has to be the everyday one.
+      ...(s.accounts?.some((a) => a.id !== account?.id && !a.separate) ? [{ name: "separate", label: "Counts towards safe to spend?", type: "select" as const, value: account?.separate ? "no" : "yes",
+        options: [{ value: "yes", label: "Yes, it's everyday money" }, { value: "no", label: "No, keep it separate" }], hint: "A separate account has its own income and bills, and stays out of your total." }] : []),
     ],
     onSubmit: (v) => {
-      const saved = { id: account?.id ?? uid(), name: v.name as string };
+      const saved = { id: account?.id ?? uid(), name: v.name as string, separate: v.separate === "no" };
       update((x) => saveAccount(x, saved, v.balance as number, today), account ? `${saved.name} saved` : `${saved.name} added`);
     },
     remove: account && {
@@ -261,6 +264,40 @@ export function transferForm(s: PlannerState, today: string, start: { from?: str
     },
   };
 }
+
+/** Money that goes between two accounts on a regular date. */
+export function regularForm(s: PlannerState, today: string, old?: Transfer): SheetSpec {
+  const accounts = s.accounts ?? [];
+  const options = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const from = old?.account ?? accountFor(s);
+  const others = accounts.filter((a) => a.id !== from);
+  return {
+    title: old ? "Edit regular transfer" : "Add a regular transfer", submit: old ? "Save" : "Add transfer",
+    fields: [
+      { name: "from", label: "From", type: "select", value: from, options },
+      { name: "to", label: "To", type: "select", value: old?.to ?? (others.find((a) => isAway(s, a.id)) ?? others[0])?.id, options },
+      { name: "amount", label: "Amount", type: "money", min: 1, value: old && money(old.amount) },
+      { name: "next", label: "Next goes", type: "date", value: old?.next ?? addDays(today, 1) },
+      { name: "repeat", label: "Repeats", type: "select", value: old?.repeat ?? "monthly", options: BILL_OPTIONS },
+      { name: "arrives", label: "On the day", type: "select", value: old?.auto ? "auto" : "ask", options: [{ value: "ask", label: "I'll tick it off" }, { value: "auto", label: "Record it automatically" }],
+        hint: "Automatic suits a standing order. This only records it; your bank makes the transfer." },
+    ],
+    onSubmit: (v) => {
+      if (v.from === v.to) return say("Pick two different accounts. Nothing was saved.");
+      const next = v.next as string;
+      const saved: Transfer = {
+        id: old?.id ?? uid(), name: "Transfer", amount: v.amount as number, next, repeat: v.repeat as Repeat, day: old?.next === next ? old.day : dayOf(next),
+        account: v.from as string, to: v.to as string, ...(v.arrives === "auto" ? { auto: true } : {}),
+      };
+      update((x) => ({ ...x, transfers: put(x.transfers ?? [], saved) }), old ? "Transfer saved" : "Regular transfer added");
+    },
+    remove: old && {
+      label: "Delete",
+      onRemove: () => update((x) => ({ ...x, transfers: without(x.transfers ?? [], old.id) }), "Regular transfer deleted. Past ones are kept."),
+    },
+  };
+}
+export const findTransfer = (s: PlannerState, id: string) => transfersOf(s).find((t) => t.id === id);
 
 type Placed = { id: string; name: string; account?: string };
 /** Everything regular that uses an account, by the list it lives in. */

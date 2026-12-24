@@ -1,12 +1,12 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
+  comesIn, isAway, sendTransfer, transfersOf, accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
   monthYear, moveBudget, MONTHLY_SHARE, nthPayday, payDebt, receiveIncome, setBank, toPence, parseQuick, payBill, relativeDay, removeEntry, setAside, shortDate, simulateDebt, tightest,
   type BudgetView, type Derived, type DueBill, type Finish, type PlannerState,
 } from "./model";
 import { Donut, LineChart, Ring, Water, type Point, type Slice } from "./charts";
-import { accountForm, assignForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
+import { accountForm, assignForm, findTransfer, regularForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
@@ -41,18 +41,19 @@ function QuickAdd({ s, d }: ViewProps) {
   const [error, setError] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   // Starts on whichever account was spent from last.
-  const account = accountFor(s, chosen ?? s.ledger.findLast((e) => e.kind === "spend" && accountName(s, e.account))?.account);
+  const account = accountFor(s, chosen ?? s.ledger.findLast((e) => e.kind === "spend" && accountName(s, e.account) && !isAway(s, e.account))?.account);
   return (
     <form className="mp-quick" onSubmit={(e) => {
       e.preventDefault();
       const q = parseQuick(text);
       setError(!q);
       if (!q) return;
-      const ref = q.income ? undefined : guessBudget(s, q.name);
+      const away = isAway(s, account);
+      const ref = q.income || away ? undefined : guessBudget(s, q.name);
       const budget = s.budgets.find((b) => b.id === ref)?.name;
       update((x) => addEntry(x, { date: d.today, kind: q.income ? "income" : "spend", name: q.name, amount: q.amount, ref, account }),
         q.income ? `${gbp(q.amount)} added to ${accountName(s, account) ?? "your bank"}`
-          : `${q.name} ${gbp(q.amount)} added${budget ? ` to ${budget}` : s.budgets.length ? ". Pick its budget under Spending" : ""}`);
+          : `${q.name} ${gbp(q.amount)} added${budget ? ` to ${budget}` : away ? ` to ${accountName(s, account)}` : s.budgets.length ? ". Pick its budget under Spending" : ""}`);
       setText("");
     }}>
       <div className={error ? "mp-quick-box bad" : "mp-quick-box"}>
@@ -102,6 +103,7 @@ function PayBill({ item, className = "mp-tick" }: { item: DueBill; className?: s
 }
 function tickBill({ bill, kind }: DueBill) {
   if (kind === "income") return update((s) => receiveIncome(s, bill.id, bill.amount, todayNow()), `${bill.name} arrived. ${gbp(bill.amount)} added to the bank.`);
+  if (kind === "move") return update((s) => sendTransfer(s, bill.id, todayNow()), `${gbp(bill.amount)} moved, ${bill.name}`);
   if (kind === "debt") return update((s) => payDebt(s, bill.id, todayNow()), `${bill.name} paid. ${gbp(bill.amount)} left the bank.`);
   // The date is read at press time so a page left open overnight stays right.
   update((s) => payBill(s, bill.id, todayNow()), `${bill.name} paid. ${gbp(bill.amount)} left the bank.`);
@@ -122,13 +124,13 @@ const firstOf = (list: DueBill[], i: number) => list.findIndex((x) => x.bill.id 
 export function Overview(p: ViewProps) {
   const { s, d, open } = p;
   const hot = tightest(d);
-  const next = d.agenda.find((a) => a.kind !== "income");
-  const latest = s.ledger.filter((e) => e.kind === "spend").sort((a, b) => b.date.localeCompare(a.date) || s.ledger.indexOf(b) - s.ledger.indexOf(a)).slice(0, 4);
+  const next = d.agenda.find((a) => !comesIn(a));
+  const latest = s.ledger.filter((e) => e.kind === "spend" && !isAway(s, e.account)).sort((a, b) => b.date.localeCompare(a.date) || s.ledger.indexOf(b) - s.ledger.indexOf(a)).slice(0, 4);
   const status = s.needsBank ? <Pill>Needs your balance</Pill> : d.safe < 0 ? <Pill kind="warn">Short</Pill>
     : d.budgetTotal - d.spent > d.safe ? <Pill>Tight</Pill> : <Pill kind="lime">On track</Pill>;
   const parts: [string, number][] = d.multi
     ? [["Bank", d.bank], ["Money in", d.incomeDue], ["Bills", -d.billsDue], ["Debts", -d.debtsDue]]
-    : [["Bank", d.bank], ["Bills", -d.billsDue], ["Goals", -d.goalsDue], ["Debts", -d.debtsDue]];
+    : [["Bank", d.bank], ["Bills", -d.billsDue], ["Goals", -d.goalsHome], ["Debts", -d.debtsDue]];
   return (
     <div className="mp-overview">
       <div className="mp-col">
@@ -193,8 +195,8 @@ export function Overview(p: ViewProps) {
             <p className="mp-sub">{gbp(d.billsDue + d.debtsDue)} out and {gbp(d.incomeDue)} in by {shortDate(d.payday)}</p>
             <ul className="mp-coming">
               {d.agenda.slice(0, 12).map((b, i, all) => (
-                <li key={b.bill.id + b.date} className={b.kind === "income" ? "in" : undefined}>
-                  <span><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} /></span><b>{b.bill.name}</b><span>{b.kind === "income" ? "+" : ""}{gbp(b.bill.amount)}</span>
+                <li key={b.bill.id + b.date} className={comesIn(b) ? "in" : undefined}>
+                  <span><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} /></span><b>{b.bill.name}</b><span>{comesIn(b) ? "+" : ""}{gbp(b.bill.amount)}</span>
                   {firstOf(all, i) ? <PayBill item={b} /> : <i />}
                 </li>
               ))}
@@ -302,7 +304,7 @@ export function Spending({ s, d }: ViewProps) {
   const refOf = (ref?: string) => (ref && known.has(ref) ? ref : "none");
   const source = all ? s.ledger : s.ledger.filter((e) => e.date >= d.start);
   const rows = source
-    .filter((e) => (all || e.kind === "spend") && (!focus || (e.kind === "spend" && refOf(e.ref) === focus)) && e.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .filter((e) => (all || (e.kind === "spend" && !isAway(s, e.account))) && (!focus || !isAway(s, e.account)) && (!focus || (e.kind === "spend" && refOf(e.ref) === focus)) && e.name.toLowerCase().includes(query.trim().toLowerCase()))
     .map((e, i) => ({ e, i }))
     .sort((a, b) => b.e.date.localeCompare(a.e.date) || b.i - a.i)
     .map((r) => r.e);
@@ -340,7 +342,7 @@ export function Spending({ s, d }: ViewProps) {
                 <select value={e.account} aria-label={`Account for ${e.name}`} onChange={(ev) => { const account = ev.target.value; update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, account } : o)) })); }}>
                   {s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
               ) : e.kind !== "move" && <small>{accountName(s, e.account) ?? "Removed account"}</small>)}</div>
-              {e.kind === "spend" ? (
+              {e.kind === "spend" && !isAway(s, e.account) ? (
                 <select value={refOf(e.ref)} aria-label={`Budget for ${e.name}`} onChange={(ev) => {
                   const ref = ev.target.value === "none" ? undefined : ev.target.value;
                   update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, ref } : o)) }));
@@ -392,25 +394,32 @@ export function Accounts({ s, d, open }: ViewProps) {
   if (!a) return <><Headline main="No accounts yet." aside="Add each one with its balance." action={newAccount} /><Card><Empty>Once they&apos;re in, every payment comes out of the right account, and you&apos;ll see if one is about to run short. Your accounts added together replace {s.needsBank ? "the single bank balance" : `the ${gbp(d.bank)} you have as one balance now`}.</Empty></Card></>;
   const short = d.accounts.filter((x) => x.short);
   const waiting = unplaced(s);
+  const away = d.accounts.filter((x) => x.away);
+  const regular = transfersOf(s).filter((t) => !t.done).sort((x, y) => x.next.localeCompare(y.next));
   const history = s.ledger.map((e, i) => ({ e, i, n: signedFor(e, a.id) })).filter((x) => x.n).sort((x, y) => y.e.date.localeCompare(x.e.date) || y.i - x.i).slice(0, 12);
   return <>
-    <Headline main={`${gbp(d.bank)} in ${plural(d.accounts.length, "account")}.`} aside={short.length ? `${short.length === 1 ? short[0].name : plural(short.length, "account")} will run short.` : "Each one covers what's due."}
-      facts={[<>Looking ahead to <b>{shortDate(d.payday)}</b></>, <>Everyday spending isn&apos;t counted ahead</>]} action={newAccount} />
+    <Headline main={`${gbp(d.bank)} in ${plural(d.accounts.length - away.length, "account")}.`} aside={short.length ? `${short.length === 1 ? short[0].name : plural(short.length, "account")} will run short.` : "Each one covers what's due."}
+      facts={[<>Looking ahead to <b>{shortDate(d.payday)}</b></>, ...away.map((x) => <>{x.name} is separate, with <b>{gbp(x.balance)}</b></>), <>Everyday spending isn&apos;t counted ahead</>]} action={newAccount} />
     {waiting > 0 && <div className="mp-banner" role="status"><p><b>{plural(waiting, "regular payment")} with no account chosen.</b> {waiting === 1 ? "It uses" : "They use"} {d.accounts[0].name} until you choose.</p><button className="mp-btn" onClick={() => open(assignForm(s))}>Choose accounts</button></div>}
     <div className="mp-grid">
       <Card icon="accounts" title="Your accounts" className="w12" aside={d.accounts.length > 1 && <button className="mp-btn mp-btn-small" onClick={() => open(transferForm(s, d.today))}><Icon name="swap" size={14} /> Move money</button>}>
         <ul className="mp-accounts">{d.accounts.map((x) => {
           const fix = topUp(d, x);
           return <li key={x.id}>
-            <div className="mp-row"><button className="mp-name" onClick={() => open(accountForm(s, d.today, x))}><b>{x.name} <Icon name="edit" size={13} /></b></button><b className="mp-sum">{gbp(x.balance)}</b></div>
+            <div className="mp-row"><button className="mp-name" onClick={() => open(accountForm(s, d.today, x))}><b>{x.name} <Icon name="edit" size={13} /></b></button>{x.away && <Pill>Separate</Pill>}<b className="mp-sum">{gbp(x.balance)}</b></div>
             <small>{x.out || x.in ? `${gbp(x.out)} due out, ${gbp(x.in)} due in` : "Nothing due"}</small>
             {x.short && <p><Pill kind="warn">{x.balance < 0 ? "Overdrawn" : `${gbp(-x.low)} short${x.short > d.today ? ` from ${shortDate(x.short)}` : ""}`}</Pill>{fix && <button className="mp-link" onClick={() => open(transferForm(s, d.today, { from: fix.from.id, to: x.id, amount: fix.amount }))}>Top up</button>}</p>}
           </li>;
         })}</ul>
       </Card>
+      {away.map((x) => <AwayCard key={x.id} a={x} {...{ s, d, open }} />)}
+      {d.accounts.length > 1 && <Card icon="swap" title="Regular transfers" className={away.length % 2 ? "w6" : "w12"} aside={<button className="mp-btn mp-btn-small" onClick={() => open(regularForm(s, d.today))}><Icon name="plus" size={14} /> Add transfer</button>}>
+        {regular.length ? <ul className="mp-bills">{regular.map((t) => <li key={t.id}><button className="mp-name" onClick={() => open(regularForm(s, d.today, t))}><span><b>{t.name} <Icon name="edit" size={13} /></b><small><DateTag date={t.next} today={d.today} />{t.auto && ", automatic"}</small></span></button><span>{gbp(t.amount)}</span><PayBill item={{ bill: t, date: t.next, kind: "move" }} /></li>)}</ul>
+          : <Empty>Send money between accounts on a set date? Add it, and both accounts will plan for it.</Empty>}
+      </Card>}
       <Card icon="bills" title="Coming up" className="w6" aside={<select className="mp-pick" value={a.id} aria-label="Show account" onChange={(e) => setPicked(e.target.value)}>{d.accounts.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}>
-        {a.items.length ? <ul className="mp-coming">{a.items.map((b, i, all) => <li key={b.bill.id + b.date} className={b.kind === "income" ? "in" : undefined}>
-          <span><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} /></span><b>{b.bill.name}</b><span>{b.kind === "income" ? "+" : ""}{gbp(b.bill.amount)}</span>{firstOf(all, i) ? <PayBill item={b} /> : <i />}</li>)}</ul>
+        {a.items.length ? <ul className="mp-coming">{a.items.map((b, i, all) => <li key={b.bill.id + b.date} className={comesIn(b) ? "in" : undefined}>
+          <span><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} /></span><b>{b.bill.name}</b><span>{comesIn(b) ? "+" : ""}{gbp(b.bill.amount)}</span>{firstOf(all, i) ? <PayBill item={b} /> : <i />}</li>)}</ul>
           : <Empty>Nothing due from {a.name} by {shortDate(d.payday)}.</Empty>}
         <button className="mp-btn mp-btn-soft mp-push" onClick={() => open(assignForm(s))}>Change which account pays what</button>
       </Card>
@@ -420,6 +429,22 @@ export function Accounts({ s, d, open }: ViewProps) {
       </Card>
     </div>
   </>;
+}
+
+/** Whether a separate account pays for itself, and what it needs if not. */
+function AwayCard({ a, s, d, open }: ViewProps & { a: Derived["accounts"][number] }) {
+  const { income, sent, out } = a.usual;
+  const left = income + sent - out;
+  const fix = topUp(d, a);
+  const rows: [string, number][] = [["Its own income", income], ["Sent from your other accounts", sent], ["Bills and other money out", -out]];
+  return (
+    <Card tone="ocean" icon="accounts" title={a.name} className="w6" aside={<Pill kind={left < 0 ? "warn" : "lime"}>{!income && !sent && !out ? "Nothing regular yet" : left < 0 ? "Doesn't cover itself" : income >= out ? "Pays for itself" : "Covered by what you send"}</Pill>}>
+      <Dots>{gbp(Math.abs(left))}</Dots><p>{left < 0 ? "short" : "left over"} in a usual month</p>
+      <ul className="mp-legend plain">{rows.map(([k, v]) => <li key={k}><span>{k}<b>{gbp(v)}</b></span></li>)}</ul>
+      <p className="mp-push">{a.short ? <>Needs <b>{gbp(-a.low)}</b> {a.short > d.today ? `by ${shortDate(a.short)}` : "now"} to cover what&apos;s due up to {shortDate(d.payday)}.</> : <>There&apos;s enough in it for everything due up to {shortDate(d.payday)}.</>}</p>
+      {fix && <div><button className="mp-btn mp-btn-white mp-btn-small" onClick={() => open(transferForm(s, d.today, { from: fix.from.id, to: a.id, amount: fix.amount }))}>Send {gbp(fix.amount)} from {fix.from.name}</button></div>}
+    </Card>
+  );
 }
 
 // ---------- Budgets ----------
@@ -488,20 +513,22 @@ function Slider({ label, value, max, by, text, onChange }: { label: string; valu
 export function Bills({ s, d, open }: ViewProps) {
   const newBill = <button className="mp-btn" onClick={() => open(billForm(s, d.today))}><Icon name="plus" size={15} /> Add a bill</button>;
   // Debt payments on a fixed day are due like any bill.
-  const due = d.multi ? d.agenda.filter((a) => a.kind !== "income") : d.due;
+  const due = d.multi ? d.agenda.filter((a) => !comesIn(a)) : d.due;
   const dueSum = add(due.map((b) => b.bill.amount));
-  const paid = s.ledger.filter((e) => (e.kind === "bill" || (e.kind === "debt" && e.due)) && e.date >= d.start).reverse();
+  const home = s.bills.filter((b) => !isAway(s, b.account));
+  const sending = transfersOf(s).filter((t) => isAway(s, t.to) && !isAway(s, t.account));
+  const paid = s.ledger.filter((e) => (e.kind === "bill" || (e.kind === "debt" && e.due) || (e.kind === "move" && e.due && isAway(s, e.to))) && !isAway(s, e.account) && e.date >= d.start).reverse();
   if (!s.bills.length && !paid.length) return <><Headline main="No bills yet." aside="Rent is a good place to start." action={newBill} /><Card><Empty>Add what goes out regularly. Safe to spend keeps that money back for you.</Empty></Card></>;
   const enough = d.multi ? d.safe >= 0 : d.bank >= dueSum;
-  const next = d.agenda.find((a) => a.kind !== "income") ?? d.later[0];
+  const next = d.agenda.find((a) => !comesIn(a)) ?? d.later[0];
   const total = due.length + paid.length;
   const week = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(d.today, i);
-    return { date, amount: add([...d.agenda.filter((a) => a.kind !== "income"), ...d.later].filter((b) => b.date === date).map((b) => b.bill.amount)) };
+    return { date, amount: add([...d.agenda.filter((a) => !comesIn(a)), ...d.later].filter((b) => b.date === date).map((b) => b.bill.amount)) };
   });
   const peak = Math.max(...week.map((w) => w.amount), 1);
-  const monthly = Math.round(add(s.bills.filter((b) => !b.done).map((b) => b.amount * MONTHLY_SHARE[b.repeat])));
-  const rest = s.bills.filter((b) => !b.done && b.next >= d.payday).sort((a, b) => a.next.localeCompare(b.next));
+  const monthly = Math.round(add([...home, ...sending].filter((b) => !b.done).map((b) => b.amount * MONTHLY_SHARE[b.repeat])));
+  const rest = home.filter((b) => !b.done && b.next >= d.payday).sort((a, b) => a.next.localeCompare(b.next));
   return <>
     <Headline main={dueSum ? `${gbp(dueSum)} of bills left.` : "Bills are done."} aside={s.needsBank ? undefined : !dueSum ? "Nothing until payday." : enough ? "You have enough." : `You're ${gbp(d.multi ? -d.safe : dueSum - d.bank)} short.`}
       facts={[...(next ? [<>{next.bill.name} is next, <b>{relativeDay(next.date, d.today)}</b></>] : []), d.multi ? <><b>{gbp(d.incomeDue)}</b> coming in by {shortDate(d.payday)}</> : <><b>{gbp(d.bank - dueSum)}</b> in the bank after bills</>]} action={newBill} />
@@ -540,6 +567,14 @@ export function Bills({ s, d, open }: ViewProps) {
         {paid.length ? <ul className="mp-latest">{paid.map((e) => <li key={e.id}><span><b>{e.name}</b><small>{relativeDay(e.date, d.today)}</small></span><span><b>{gbp(e.amount)}</b><button className="mp-link" onClick={() => update((x) => removeEntry(x, e.id), `${e.name} marked unpaid`)}>Unpay</button></span></li>)}</ul>
           : <Empty>Tick a bill and it moves here.</Empty>}
       </Card>
+      {d.accounts.filter((a) => a.away).map((a) => {
+        const items = a.items.filter((i) => !comesIn(i));
+        const later = s.bills.filter((b) => !b.done && b.account === a.id && b.next >= d.payday).sort((x, y) => x.next.localeCompare(y.next));
+        return <Card key={a.id} icon="bills" title={`${a.name} bills`} className="w12" aside={<Pill>Separate</Pill>}>
+          <div className="mp-two stack"><BillList title={`By ${shortDate(d.payday)}`} total={add(items.map((i) => i.bill.amount))} items={items} s={s} d={d} open={open} />
+            {later.length > 0 && <BillList title="Later" items={later.map((bill) => ({ bill, date: bill.next }))} s={s} d={d} open={open} />}</div>
+        </Card>;
+      })}
     </div>
   </>;
 }
@@ -548,7 +583,7 @@ function BillList({ title, total, items, s, d, open }: ViewProps & { title: stri
   return <div>
     <h3>{title}{total !== undefined && <b>{gbp(total)}</b>}</h3>
     {items.length ? <ul className={d.multi ? "mp-bills cols" : "mp-bills"}>{items.map((b, i) => (
-      <li key={b.bill.id + b.date}><button className="mp-name" onClick={() => open(b.kind === "debt" ? debtForm(s, d.debts.find((x) => x.id === b.bill.id)) : billForm(s, d.today, b.bill))}><span><b>{b.bill.name} <Icon name="edit" size={13} /></b><small><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} />{hasAccounts(s) && `, ${accountName(s, accountFor(s, b.bill.account))}`}{b.bill.note && `, ${b.bill.note}`}</small></span></button><span>{gbp(b.bill.amount)}</span>{firstOf(items, i) ? <PayBill item={b} /> : <i />}</li>
+      <li key={b.bill.id + b.date}><button className="mp-name" onClick={() => open(b.kind === "move" ? regularForm(s, d.today, findTransfer(s, b.bill.id)) : b.kind === "debt" ? debtForm(s, d.debts.find((x) => x.id === b.bill.id)) : billForm(s, d.today, b.bill))}><span><b>{b.bill.name} <Icon name="edit" size={13} /></b><small><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} />{hasAccounts(s) && b.kind !== "move" && `, ${accountName(s, accountFor(s, b.bill.account))}`}{b.bill.note && `, ${b.bill.note}`}</small></span></button><span>{gbp(b.bill.amount)}</span>{firstOf(items, i) ? <PayBill item={b} /> : <i />}</li>
     ))}</ul> : <Empty>None.</Empty>}
   </div>;
 }
@@ -748,7 +783,7 @@ export function Reports({ s, d }: ViewProps) {
   const widest = Math.max(...rows.map((r) => Math.abs(r.kept)), 1);
   return <>
     <Headline main={good ? `${name(best.month)} was your best month.` : `${name(rows[0].month)} so far.`} aside={good ? `You kept ${gbp(best.kept)}.` : undefined}
-      facts={[<><b>{gbp(kept)}</b> kept since {name(oldest[0].month)}</>, <>Money saved for goals counts as kept</>]} />
+      facts={[<><b>{gbp(kept)}</b> kept since {name(oldest[0].month)}</>, <>Money saved for goals counts as kept</>, ...(d.accounts.some((a) => a.away) ? [<>Separate accounts are left out. Money sent to them is under Bills</>] : [])]} />
     <div className="mp-grid">
       <Card tone="rose" icon="reports" title="Month by month" className="w12" aside={<span className="mp-key"><i />In<i className="out" />Out</span>}>
         <div className="mp-figure"><Dots>{gbp(kept)}</Dots><p>kept in all<br />since {name(oldest[0].month)}</p></div>

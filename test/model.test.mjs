@@ -65,3 +65,21 @@ test('accounts',()=>{let s={...base(),opening:0,needsBank:true,incomes:[{...inc(
  // a plan with one payday
  const g=M.getPaid(M.saveAccount({...base(),pay:{...base().pay,account:'z'}},{id:'z',name:'Z'},100,T),300000,T);a.equal(bal(g).z,300100);
  a.ok(!M.isPlannerState({...s,accounts:[{id:'m',name:'M',opening:1.5}]}))});
+test('separate account',()=>{const at=(id,amount,next,account)=>({...inc(id,amount,next),account});
+ let s={...base(),ledger:[],incomes:[at('pay',50000,'2026-12-30','m'),at('rentin',40000,'2027-01-02','o')],bills:[at('rent',30000,'2026-12-28','m'),at('flat',60000,'2026-12-29','o')],goals:[],debts:[],accounts:[{id:'m',name:'Main',opening:100000},{id:'o',name:'Overseas',opening:5000,separate:true}]};
+ const v=(x,t=T)=>{const d=M.derive(x,t);return{bank:d.bank,safe:d.safe,m:d.accounts[0],o:d.accounts[1],d}};
+ let r=v(s);a.equal(r.bank,100000);a.equal(r.safe,70000);a.equal(r.d.billsDue,30000);a.equal(r.d.incomeDue,50000);a.equal(r.o.low,-55000);a.equal(r.o.short,'2026-12-29');a.deepEqual(r.o.usual,{income:40000,sent:0,out:60000});a.equal(M.topUp(r.d,r.o).from.id,'m');
+ a.equal(M.upToDate(s,T).pay.amount,50000);
+ // a regular transfer goes out here and comes in there
+ s={...s,transfers:[{...at('t',20000,'2026-12-26','m'),to:'o'}]};r=v(s);a.equal(r.safe,50000);a.equal(r.d.billsDue,50000);a.equal(r.o.low,-35000);a.equal(r.o.usual.sent,20000);a.equal(M.bankSeries(s,T,'2026-12-27',T).at(-1).balance,80000);
+ const sent=M.sendTransfer(s,'t','2026-12-26');a.equal(sent.transfers[0].next,'2027-01-26');r=v(sent,'2026-12-26');a.equal(r.bank,80000);a.equal(r.o.balance,25000);a.equal(r.safe,50000);a.equal(M.removeEntry(sent,sent.ledger[0].id).transfers[0].next,'2026-12-26');
+ a.equal(M.monthRows(sent,'2026-12-26')[0].bills,20000);
+ const auto={...s,transfers:[{...s.transfers[0],auto:true}]};const u=M.upToDate(auto,'2027-01-27');a.equal(u.ledger.length,2);a.equal(M.upToDate(u,'2027-01-27'),u);a.ok(M.isPlannerState(JSON.parse(JSON.stringify(u))));
+ // living over there changes nothing here
+ const paid=M.payBill(M.receiveIncome(M.addEntry(s,{date:T,kind:'spend',name:'x',amount:900,ref:s.budgets[0].id,account:'o'}),'rentin',40000,T),'flat',T);r=v(paid);a.equal(r.bank,100000);a.equal(r.safe,50000);a.equal(r.d.spent,0);a.equal(r.d.budgets[0].spent,0);a.equal(r.o.balance,-15900);a.equal(M.monthRows(paid,T)[0].income,0);
+ // and back
+ const back=M.transfer(s,'o','m',1000,T);a.equal(v(back).bank,101000);a.equal(M.monthRows(back,T)[0].income,1000);a.equal(M.bankSeries(back,'2026-12-22',T,T)[0].balance,100000);
+ // between two everyday accounts, nothing changes overall
+ const two={...s,accounts:s.accounts.map(x=>({...x,separate:false}))};a.equal(v(two).bank,105000);a.equal(v(two).d.agenda.some(i=>i.kind==='move'),false);a.equal(v(two).o.in,60000);
+ // the last everyday account can't be left with none
+ const only=M.removeAccount(s,'m');a.equal(only.transfers,undefined);a.equal(M.bankOf(only),5000)});

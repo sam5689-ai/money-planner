@@ -5,6 +5,7 @@ A budgeting app that works out what's safe to spend each day after bills, saving
 - One payday, or several incomes on different dates
 - Regular income that adds itself on the day, or asks first
 - One bank balance, or several accounts, with a warning when one will run short
+- Accounts kept separate, with their own income and bills, and regular transfers between accounts
 - Weekly or monthly budgets; weekly ones scale to the length of the month
 - Bills, goals and debts, with dates to tick off as money moves
 - Reports, light and dark mode, phone and desktop
