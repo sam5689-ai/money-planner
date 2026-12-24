@@ -4,6 +4,7 @@ import { gbp, toPence } from "./model";
 
 const PATHS: Record<string, ReactNode> = {
   overview: <><rect x="4" y="4" width="7" height="9" rx="1.5" /><rect x="13" y="4" width="7" height="5" rx="1.5" /><rect x="4" y="15" width="7" height="5" rx="1.5" /><rect x="13" y="11" width="7" height="9" rx="1.5" /></>,
+  accounts: <><path d="M4 7a2 2 0 0 1 2-2h11v3" /><rect x="4" y="8" width="16" height="11" rx="2" /><path d="M20 12h-4a1.5 1.5 0 0 0 0 3h4" /></>,
   spending: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></>,
   budgets: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M16 3.5A9 9 0 0 1 20.5 8H16z" /></>,
   bills: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4M16 3v4" /></>,

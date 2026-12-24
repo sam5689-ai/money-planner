@@ -6,7 +6,7 @@
     "build": "mkdir -p site && esbuild src/page.tsx --bundle --format=iife --target=es2022 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=site/app.js && cp src/planner.css src/index.html site/",
     "check": "tsc --noEmit -p .",
     "test": "node --test test/model.test.mjs",
-    "test:app": "node test/app.mjs",
+    "test:app": "node test/app.mjs && node test/accounts.mjs",
     "dev": "npm run build && esbuild --servedir=site"
   },
   "dependencies": {

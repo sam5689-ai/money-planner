@@ -4,7 +4,7 @@
 
 export type Repeat = "once" | "weekly" | "fortnightly" | "fourweekly" | "monthly" | "quarterly" | "yearly";
 export type PayRepeat = "weekly" | "fortnightly" | "fourweekly" | "monthly";
-export type EntryKind = "spend" | "bill" | "goal" | "debt" | "income" | "adjust";
+export type EntryKind = "spend" | "bill" | "goal" | "debt" | "income" | "adjust" | "move";
 
 /** One thing that moved the bank balance. `amount` is positive except for "adjust", which is signed. */
 export interface Entry {
@@ -19,10 +19,16 @@ export interface Entry {
   due?: string;
   /** For paydays: the pay period as it was before, so undoing can put it back. */
   prev?: { start: string; next: string };
+  /** The bank account it left or reached. Entries from before accounts were added have none. */
+  account?: string;
+  /** For money moved between accounts: where it went. */
+  to?: string;
   /** Added by itself on its due date, so removing it means it never came. */
   auto?: boolean;
 }
 
+/** A bank account. Its balance is `opening` plus every entry that names it. */
+export interface Account { id: string; name: string; opening: number }
 export interface Budget { id: string; name: string; limit: number; color: number;
   /** The limit is for each week, Sunday to Saturday, rather than the whole period. */
   weekly?: boolean }
@@ -35,25 +41,28 @@ export interface Bill {
   note?: string;
   /** The date is a placeholder nobody has confirmed. */
   unsure?: boolean;
+  account?: string;
 }
 /** One regular source of money, when there's more than a single payday. */
 export interface Income extends Bill {
   /** Goes into the bank on its date without asking. */
   auto?: boolean;
 }
-export interface Goal { id: string; name: string; target: number; before: number; perPay: number }
+export interface Goal { id: string; name: string; target: number; before: number; perPay: number; account?: string }
 export interface Debt { id: string; name: string; original: number; before: number; apr: number; perPay: number;
   note?: string;
   /** Heading it's listed under, such as "Loans". */
   group?: string;
   /** Set when payments leave on a fixed day; otherwise the money is set aside straight away. */
-  next?: string; day?: number; unsure?: boolean }
+  next?: string; day?: number; unsure?: boolean; account?: string }
 
 export interface PlannerState {
   v: 1;
-  /** Balance before anything in the ledger; bank = opening + ledger. */
+  /** Balance before anything in the ledger; bank = opening + ledger. Unused once there are accounts. */
   opening: number;
-  pay: { amount: number; next: string; start: string; every: PayRepeat; day: number };
+  pay: { amount: number; next: string; start: string; every: PayRepeat; day: number; account?: string };
+  /** With any of these, the bank total is the sum of their balances. */
+  accounts?: Account[];
   budgets: Budget[];
   shifts: Shift[];
   bills: Bill[];
@@ -67,6 +76,7 @@ export interface PlannerState {
 }
 
 export const MAX_BUDGETS = 8;
+export const MAX_ACCOUNTS = 20;
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -153,7 +163,7 @@ function arrive(s: PlannerState, today: string): PlannerState {
     let i = income;
     while (ready(i)) {
       const id = `${i.next}-${i.id}`.slice(0, 40);
-      if (!have.has(id)) added.push({ id, date: i.next, kind: "income", name: i.name, amount: i.amount, ref: i.id, due: i.next, auto: true });
+      if (!have.has(id)) added.push({ id, date: i.next, kind: "income", name: i.name, amount: i.amount, ref: i.id, due: i.next, auto: true, ...inAccount(s, i.account) });
       i = moveOn(i);
     }
     return i;
@@ -183,7 +193,20 @@ export function toPence(text: string): number | null {
   return Math.abs(n) <= 1e11 ? n : null;
 }
 
-export const signed = (e: Entry) => (e.kind === "income" || e.kind === "adjust" ? e.amount : -e.amount);
+/** What an entry does to all the accounts together. */
+export const signed = (e: Entry) => (e.kind === "move" ? 0 : e.kind === "income" || e.kind === "adjust" ? e.amount : -e.amount);
+/** What it does to one account. */
+export const signedFor = (e: Entry, id: string) =>
+  e.kind === "move" ? (e.to === id ? e.amount : 0) - (e.account === id ? e.amount : 0) : e.account === id ? signed(e) : 0;
+
+export const hasAccounts = (s: PlannerState) => Boolean(s.accounts?.length);
+/** The account something uses. The first one, if none was chosen or it has since been removed. */
+export const accountFor = (s: PlannerState, id?: string) => (s.accounts?.find((a) => a.id === id) ?? s.accounts?.[0])?.id;
+export const accountName = (s: PlannerState, id?: string) => s.accounts?.find((a) => a.id === id)?.name;
+const inAccount = (s: PlannerState, id?: string) => (hasAccounts(s) ? { account: accountFor(s, id) } : {});
+const accountBalance = (s: PlannerState, a: Account) => a.opening + sum(s.ledger, (e) => signedFor(e, a.id));
+export const bankOf = (s: PlannerState) =>
+  hasAccounts(s) ? sum(s.accounts!, (a) => accountBalance(s, a)) : s.opening + sum(s.ledger, signed);
 
 // ---------- everything the screens show ----------
 
@@ -248,7 +271,7 @@ export function billsBetween(s: PlannerState, before: string): DueBill[] {
 /** Fixed-day debt payments, shaped like bills. */
 function debtBills(s: PlannerState, owed: (id: string) => number): Bill[] {
   return s.debts.filter((x) => x.next && x.perPay > 0 && owed(x.id) > 0).map((x) => ({
-    id: x.id, name: x.name, amount: Math.min(x.perPay, owed(x.id)), next: x.next!, repeat: "monthly", day: x.day ?? dayOf(x.next!), unsure: x.unsure, note: x.note,
+    id: x.id, name: x.name, amount: Math.min(x.perPay, owed(x.id)), next: x.next!, repeat: "monthly", day: x.day ?? dayOf(x.next!), unsure: x.unsure, note: x.note, account: x.account,
   }));
 }
 const owedOf = (s: PlannerState, id: string) =>
@@ -269,6 +292,7 @@ export function schedule(s: PlannerState, before: string): DueBill[] {
 function lowPoint(bank: number, items: DueBill[], today: string, end: string) {
   let balance = bank;
   let low = Infinity, lowDate = today, rate = Infinity;
+  let short: string | null = null;
   for (let d = today, n = 1; d < end; d = addDays(d, 1), n++) {
     for (const i of items) {
       if (i.kind === "income" ? i.date === d && d > today : i.date === d || (n === 1 && i.date < d)) {
@@ -276,15 +300,22 @@ function lowPoint(bank: number, items: DueBill[], today: string, end: string) {
       }
     }
     if (balance < low) { low = balance; lowDate = d; }
+    if (balance < 0) short ??= d;
     rate = Math.min(rate, balance / n);
   }
-  return { low, lowDate, rate };
+  return { low, lowDate, rate, short };
+}
+
+export interface AccountView extends Account {
+  balance: number; items: DueBill[]; in: number; out: number;
+  /** The least it holds over the time ahead, and the first day it's below zero. */
+  low: number; short: string | null;
 }
 
 export function derive(raw: PlannerState, today: string) {
   const s = upToDate(raw, today);
   const multi = hasIncomes(s);
-  const bank = s.opening + sum(s.ledger, signed);
+  const bank = bankOf(s);
   const { start, next: periodEnd } = s.pay;
   // One payday: look as far as that. Several incomes: look a month ahead.
   const payday = multi ? addMonths(today, 1) : periodEnd;
@@ -323,6 +354,14 @@ export function derive(raw: PlannerState, today: string) {
   const incomeDue = sum(agenda.filter((a) => a.kind === "income" && a.date > today), (a) => a.bill.amount);
   const incomeWaiting = agenda.filter((a) => a.kind === "income" && a.date <= today);
 
+  const accounts: AccountView[] = (s.accounts ?? []).map((a) => {
+    const balance = accountBalance(s, a);
+    const items = agenda.filter((i) => accountFor(s, i.bill.account) === a.id);
+    const { low, short } = lowPoint(balance, items, today, payday > today ? payday : addDays(today, 1));
+    const total = (income: boolean) => sum(items.filter((i) => (i.kind === "income") === income && (!income || i.date > today)), (i) => i.bill.amount);
+    return { ...a, balance, items, in: total(true), out: total(false), low, short };
+  });
+
   const spends = period.filter((e) => e.kind === "spend");
   const shifts = s.shifts.filter((x) => x.period === start);
   const budgets: BudgetView[] = s.budgets.map((b) => {
@@ -348,7 +387,7 @@ export function derive(raw: PlannerState, today: string) {
   const usedOf = budgetTotal > 0 ? budgetTotal : spent + Math.max(0, safe);
 
   return {
-    today, bank, start, payday, daysLeft, multi, agenda, incomeDue, incomeWaiting, debtsNow, lowDate: point?.lowDate ?? null, due, later, billsDue, goals, debts, goalsDue, debtsDue,
+    today, bank, accounts, start, payday, daysLeft, multi, agenda, incomeDue, incomeWaiting, debtsNow, lowDate: point?.lowDate ?? null, due, later, billsDue, goals, debts, goalsDue, debtsDue,
     spends, budgets, spent, unbudgeted, budgetTotal, safe,
     perDay: Math.floor(Math.max(0, point ? point.rate : safe / daysLeft) / 100) * 100,
     used: usedOf > 0 ? spent / usedOf : 0,
@@ -372,7 +411,7 @@ export interface BankPoint { date: string; balance: number; spent: number; bills
 
 /** Closing balance per day: worked back from today's balance, then forward with known bills and pay. */
 export function bankSeries(s: PlannerState, from: string, to: string, today: string): BankPoint[] {
-  const bank = s.opening + sum(s.ledger, signed);
+  const bank = bankOf(s);
   const out: BankPoint[] = [];
   for (let d = from; d <= today; d = addDays(d, 1)) {
     out.push({
@@ -459,13 +498,13 @@ export function parseQuick(text: string): { name: string; amount: number; income
 
 export const addEntry = (s: PlannerState, e: Omit<Entry, "id">): PlannerState => ({
   ...s,
-  ledger: [...s.ledger, { ...e, id: uid() }],
+  ledger: [...s.ledger, { ...e, ...inAccount(s, e.account), id: uid() }],
 });
 
 export function payBill(s: PlannerState, billId: string, today: string): PlannerState {
   const bill = s.bills.find((b) => b.id === billId);
   if (!bill || bill.done) return s;
-  const paid = addEntry(s, { date: today, kind: "bill", name: bill.name, amount: bill.amount, ref: bill.id, due: bill.next });
+  const paid = addEntry(s, { date: today, kind: "bill", name: bill.name, amount: bill.amount, ref: bill.id, due: bill.next, account: bill.account });
   return {
     ...paid,
     bills: s.bills.map((b) =>
@@ -479,7 +518,7 @@ const moveOn = <T extends Bill>(b: T): T => (b.repeat === "once" ? { ...b, done:
 export function receiveIncome(s: PlannerState, id: string, amount: number, today: string): PlannerState {
   const i = s.incomes?.find((x) => x.id === id);
   if (!i || i.done) return s;
-  const got = addEntry(s, { date: today, kind: "income", name: i.name, amount, ref: id, due: i.next });
+  const got = addEntry(s, { date: today, kind: "income", name: i.name, amount, ref: id, due: i.next, account: i.account });
   return { ...got, incomes: s.incomes!.map((x) => (x.id === id ? moveOn(x) : x)) };
 }
 
@@ -488,7 +527,7 @@ export function payDebt(s: PlannerState, id: string, today: string): PlannerStat
   const x = s.debts.find((o) => o.id === id);
   const amount = x ? Math.min(x.perPay, owedOf(s, id)) : 0;
   if (!x?.next || !amount) return s;
-  const paid = addEntry(s, { date: today, kind: "debt", name: x.name, amount, ref: id, due: x.next });
+  const paid = addEntry(s, { date: today, kind: "debt", name: x.name, amount, ref: id, due: x.next, account: x.account });
   return { ...paid, debts: s.debts.map((o) => (o.id === id ? { ...o, next: step(x.next!, "monthly", x.day ?? dayOf(x.next!)) } : o)) };
 }
 
@@ -496,7 +535,7 @@ export function getPaid(s: PlannerState, amount: number, today: string): Planner
   const { start, next, every, day } = s.pay;
   // Paid early: the new period starts now. Recorded late: it started on the payday itself.
   const date = today < next ? today : next;
-  const paid = addEntry(s, { date, kind: "income", name: "Payday", amount, prev: { start, next } });
+  const paid = addEntry(s, { date, kind: "income", name: "Payday", amount, prev: { start, next }, account: s.pay.account });
   return { ...paid, pay: { ...s.pay, start: date, next: step(next, every, day) } };
 }
 
@@ -518,8 +557,38 @@ export function removeEntry(s: PlannerState, id: string): PlannerState {
   return { ...s, ledger, bills, pay, debts, ...(incomes && { incomes }) };
 }
 
+/** Adds an account, or renames one and corrects its balance. The first one replaces the single bank balance. */
+export function saveAccount(s: PlannerState, a: { id: string; name: string }, balance: number, today: string): PlannerState {
+  const { needsBank: _, ...rest } = s;
+  const old = s.accounts?.find((x) => x.id === a.id);
+  if (!old) return { ...rest, accounts: [...(s.accounts ?? []), { id: a.id, name: a.name, opening: balance }] };
+  const change = balance - accountBalance(s, old);
+  const next = { ...s, accounts: s.accounts!.map((x) => (x.id === a.id ? { ...x, name: a.name } : x)) };
+  return change ? addEntry(next, { date: today, kind: "adjust", name: "Balance corrected", amount: change, account: a.id }) : next;
+}
+
+/** Its money leaves the total. Removing the last one goes back to a single balance. */
+export function removeAccount(s: PlannerState, id: string): PlannerState {
+  const { accounts = [], ...rest } = s;
+  const left = accounts.filter((a) => a.id !== id);
+  return left.length ? { ...rest, accounts: left } : { ...rest, opening: bankOf(s) - sum(s.ledger, signed) };
+}
+
+export function transfer(s: PlannerState, from: string, to: string, amount: number, today: string): PlannerState {
+  const names = [accountName(s, from), accountName(s, to)];
+  if (from === to || amount <= 0 || !names[0] || !names[1]) return s;
+  return addEntry(s, { date: today, kind: "move", name: names.join(" to "), amount, account: from, to });
+}
+
+/** Tops up an account that will run short from whichever has most to spare. */
+export function topUp(d: Derived, to: AccountView): { from: AccountView; amount: number } | null {
+  const from = d.accounts.filter((a) => a.id !== to.id && a.low > 0).sort((a, b) => b.low - a.low)[0];
+  return from && to.low < 0 ? { from, amount: Math.min(-to.low, from.low) } : null;
+}
+
 export function setBank(s: PlannerState, balance: number, today: string): PlannerState {
-  const change = balance - (s.opening + sum(s.ledger, signed));
+  if (hasAccounts(s)) return s;
+  const change = balance - bankOf(s);
   // The first balance is where the plan starts, not a correction to it.
   if (s.needsBank) {
     const { needsBank: _, ...rest } = s;
@@ -531,7 +600,8 @@ export function setBank(s: PlannerState, balance: number, today: string): Planne
 export function setAside(s: PlannerState, kind: "goal" | "debt", items: { id: string; name: string; amount: number }[], today: string) {
   return items
     .filter((i) => i.amount > 0)
-    .reduce((acc, i) => addEntry(acc, { date: today, kind, name: i.name, amount: i.amount, ref: i.id }), s);
+    .reduce((acc, i) => addEntry(acc, { date: today, kind, name: i.name, amount: i.amount, ref: i.id,
+      account: (kind === "goal" ? s.goals : s.debts).find((x) => x.id === i.id)?.account }), s);
 }
 
 export function moveBudget(s: PlannerState, from: string, to: string, amount: number, today: string): PlannerState {
@@ -571,30 +641,32 @@ const day = (x: unknown) => int(x) && (x as number) >= 1 && (x as number) <= 31;
 const list = (x: unknown, max: number, ok: (o: Obj) => boolean) =>
   Array.isArray(x) && x.length <= max && x.every((o) => isObj(o) && ok(o));
 const flag = (x: unknown) => x === undefined || typeof x === "boolean";
+const place = (x: unknown) => x === undefined || str(x, 40);
 const named = (o: Obj) => str(o.id, 40) && str(o.name);
-const extra = (o: Obj) => (o.note === undefined || str(o.note, 300)) && (o.unsure === undefined || typeof o.unsure === "boolean");
+const extra = (o: Obj) => (o.note === undefined || str(o.note, 300)) && (o.unsure === undefined || typeof o.unsure === "boolean") && place(o.account);
 const PAY_REPEATS = ["weekly", "fortnightly", "fourweekly", "monthly"];
 const REPEATS = [...PAY_REPEATS, "once", "quarterly", "yearly"];
-const KINDS = ["spend", "bill", "goal", "debt", "income", "adjust"];
+const KINDS = ["spend", "bill", "goal", "debt", "income", "adjust", "move"];
 
 const isBill = (o: Obj) => named(o) && pos(o.amount) && date(o.next) && day(o.day) && REPEATS.includes(o.repeat as string) && extra(o);
 
 export function isPlannerState(x: unknown): x is PlannerState {
   return (
     isObj(x) && x.v === 1 && int(x.opening) &&
-    isObj(x.pay) && pos(x.pay.amount) && date(x.pay.next) && date(x.pay.start) && day(x.pay.day) &&
+    isObj(x.pay) && pos(x.pay.amount) && date(x.pay.next) && date(x.pay.start) && day(x.pay.day) && place(x.pay.account) &&
+    (x.accounts === undefined || list(x.accounts, MAX_ACCOUNTS, (o) => named(o) && int(o.opening))) &&
     PAY_REPEATS.includes(x.pay.every as string) &&
     list(x.budgets, MAX_BUDGETS, (o) => named(o) && pos(o.limit) && pos(o.color) && (o.weekly === undefined || typeof o.weekly === "boolean")) &&
     list(x.shifts, 5000, (o) => date(o.period) && str(o.from, 40) && str(o.to, 40) && pos(o.amount) && (o.week === undefined || date(o.week))) &&
     list(x.bills, 500, isBill) && (x.incomes === undefined || list(x.incomes, 100, (o) => isBill(o) && flag(o.auto))) &&
     (x.needsBank === undefined || typeof x.needsBank === "boolean") &&
-    list(x.goals, 200, (o) => named(o) && pos(o.target) && int(o.before) && pos(o.perPay)) &&
+    list(x.goals, 200, (o) => named(o) && pos(o.target) && int(o.before) && pos(o.perPay) && place(o.account)) &&
     list(x.debts, 200, (o) => named(o) && extra(o) && (o.group === undefined || str(o.group, 40)) &&
       (o.next === undefined || date(o.next)) && (o.day === undefined || day(o.day)) && pos(o.original) && int(o.before) && pos(o.perPay) &&
       typeof o.apr === "number" && o.apr >= 0 && o.apr <= 1000) &&
     list(x.ledger, 50_000, (o) => named(o) && date(o.date) && KINDS.includes(o.kind as string) &&
       (o.kind === "adjust" ? int(o.amount) : pos(o.amount)) &&
-      flag(o.auto) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
+      flag(o.auto) && place(o.account) && place(o.to) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
       (o.prev === undefined || (isObj(o.prev) && date(o.prev.start) && date(o.prev.next))))
   );
 }

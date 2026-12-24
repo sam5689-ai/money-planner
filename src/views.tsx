@@ -1,12 +1,12 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
+  accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
   monthYear, moveBudget, MONTHLY_SHARE, nthPayday, payDebt, receiveIncome, setBank, toPence, parseQuick, payBill, relativeDay, removeEntry, setAside, shortDate, simulateDebt, tightest,
   type BudgetView, type Derived, type DueBill, type Finish, type PlannerState,
 } from "./model";
 import { Donut, LineChart, Ring, Water, type Point, type Slice } from "./charts";
-import { billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
+import { accountForm, assignForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
@@ -39,6 +39,9 @@ const words = (d: Derived) => (d.multi ? { one: "month", many: "months" } : { on
 function QuickAdd({ s, d }: ViewProps) {
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
+  // Starts on whichever account was spent from last.
+  const account = accountFor(s, chosen ?? s.ledger.findLast((e) => e.kind === "spend" && accountName(s, e.account))?.account);
   return (
     <form className="mp-quick" onSubmit={(e) => {
       e.preventDefault();
@@ -47,8 +50,8 @@ function QuickAdd({ s, d }: ViewProps) {
       if (!q) return;
       const ref = q.income ? undefined : guessBudget(s, q.name);
       const budget = s.budgets.find((b) => b.id === ref)?.name;
-      update((x) => addEntry(x, { date: d.today, kind: q.income ? "income" : "spend", name: q.name, amount: q.amount, ref }),
-        q.income ? `${gbp(q.amount)} added to your bank`
+      update((x) => addEntry(x, { date: d.today, kind: q.income ? "income" : "spend", name: q.name, amount: q.amount, ref, account }),
+        q.income ? `${gbp(q.amount)} added to ${accountName(s, account) ?? "your bank"}`
           : `${q.name} ${gbp(q.amount)} added${budget ? ` to ${budget}` : s.budgets.length ? ". Pick its budget under Spending" : ""}`);
       setText("");
     }}>
@@ -60,6 +63,7 @@ function QuickAdd({ s, d }: ViewProps) {
       <small id="quick-note" className={error ? "mp-error" : undefined}>
         {error ? "Type a name and an amount, like coffee 4.50" : "Start with + for money coming in"}
       </small>
+      {hasAccounts(s) && <label className="mp-from">Account <select aria-label="Account" value={account} onChange={(e) => setChosen(e.target.value)}>{s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
     </form>
   );
 }
@@ -151,7 +155,7 @@ export function Overview(p: ViewProps) {
                 );
               })}
             </div>
-          ) : <Empty>Saving for something? <button className="mp-link" onClick={() => open(goalForm())}>Add a goal</button></Empty>}
+          ) : <Empty>Saving for something? <button className="mp-link" onClick={() => open(goalForm(s))}>Add a goal</button></Empty>}
         </Card>
       </div>
 
@@ -212,7 +216,7 @@ export function Overview(p: ViewProps) {
             ))}
           </ul>
           </>}
-          {!s.bills.length && <button className="mp-btn mp-btn-soft" onClick={() => open(billForm(d.today))}><Icon name="plus" size={15} /> Add a bill</button>}
+          {!s.bills.length && <button className="mp-btn mp-btn-soft" onClick={() => open(billForm(s, d.today))}><Icon name="plus" size={15} /> Add a bill</button>}
         </Card>
         <Card tone="forest" icon="spending" title="Latest" className="mp-o-latest" aside={<a className="mp-outline" href="#spending">View all</a>}>
           {latest.length ? <ul className="mp-latest">
@@ -268,6 +272,7 @@ export function BankBanner({ s, d }: ViewProps) {
       <p><b>One thing left: today&apos;s bank balance.</b> {bad ? "Enter an amount, like 240 or -150." : "Use a minus if you're overdrawn."}</p>
       <label className="mp-balance">£<input value={text} onChange={(e) => setText(e.target.value)} aria-label="Bank balance today" aria-invalid={bad} autoComplete="off" /></label>
       <button className="mp-btn">Save</button>
+      <a className="mp-btn mp-btn-quiet" href="#accounts">I have several accounts</a>
     </form>
   );
 }
@@ -331,7 +336,10 @@ export function Spending({ s, d }: ViewProps) {
             <li key={e.id}>
               <input type="date" value={e.date} max={d.today} aria-label={`Date for ${e.name}`} disabled={e.kind !== "spend"}
                 onChange={(ev) => { const v = ev.target.value; if (v && v <= d.today && v >= "2000-01-01") update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, date: v } : o)) })); }} />
-              <b>{e.name}</b>
+              <div className="mp-what"><b>{e.name}</b>{hasAccounts(s) && e.account && (e.kind === "spend" && accountName(s, e.account) ? (
+                <select value={e.account} aria-label={`Account for ${e.name}`} onChange={(ev) => { const account = ev.target.value; update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, account } : o)) })); }}>
+                  {s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+              ) : e.kind !== "move" && <small>{accountName(s, e.account) ?? "Removed account"}</small>)}</div>
               {e.kind === "spend" ? (
                 <select value={refOf(e.ref)} aria-label={`Budget for ${e.name}`} onChange={(ev) => {
                   const ref = ev.target.value === "none" ? undefined : ev.target.value;
@@ -357,7 +365,62 @@ export function Spending({ s, d }: ViewProps) {
     </div>
   </>;
 }
-const KIND = { spend: "Spending", bill: "Bill", goal: "Goal", debt: "Debt", income: "Money in", adjust: "Correction" };
+const KIND = { spend: "Spending", bill: "Bill", goal: "Goal", debt: "Debt", income: "Money in", adjust: "Correction", move: "Moved" };
+
+// ---------- Accounts ----------
+
+/** Says when an account won't cover what's due from it, and offers to fix it. */
+export function ShortBanner({ s, d, open }: ViewProps) {
+  const [first, ...more] = d.accounts.filter((a) => a.short).sort((a, b) => a.short!.localeCompare(b.short!));
+  if (!first) return null;
+  const fix = topUp(d, first);
+  return (
+    <div className="mp-banner warn" role="status">
+      <p><b>{shortText(first, d)}</b>{more.length ? ` ${plural(more.length, "other account")} will too.` : ""}</p>
+      {fix && <button className="mp-btn" onClick={() => open(transferForm(s, d.today, { from: fix.from.id, to: first.id, amount: fix.amount }))}>Move {gbp(fix.amount)} from {fix.from.name}</button>}
+      <a className="mp-btn mp-btn-quiet" href="#accounts">See accounts</a>
+    </div>
+  );
+}
+const shortText = (a: Derived["accounts"][number], d: Derived) =>
+  a.balance < 0 ? `${a.name} is ${gbp(-a.balance)} overdrawn.` : `${a.name} will run ${gbp(-a.low)} short${a.short! > d.today ? `, from ${shortDate(a.short!)}` : ""}.`;
+
+export function Accounts({ s, d, open }: ViewProps) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const newAccount = <button className="mp-btn" onClick={() => open(accountForm(s, d.today))}><Icon name="plus" size={15} /> Add an account</button>;
+  const a = d.accounts.find((x) => x.id === picked) ?? d.accounts[0];
+  if (!a) return <><Headline main="No accounts yet." aside="Add each one with its balance." action={newAccount} /><Card><Empty>Once they&apos;re in, every payment comes out of the right account, and you&apos;ll see if one is about to run short. Your accounts added together replace {s.needsBank ? "the single bank balance" : `the ${gbp(d.bank)} you have as one balance now`}.</Empty></Card></>;
+  const short = d.accounts.filter((x) => x.short);
+  const waiting = unplaced(s);
+  const history = s.ledger.map((e, i) => ({ e, i, n: signedFor(e, a.id) })).filter((x) => x.n).sort((x, y) => y.e.date.localeCompare(x.e.date) || y.i - x.i).slice(0, 12);
+  return <>
+    <Headline main={`${gbp(d.bank)} in ${plural(d.accounts.length, "account")}.`} aside={short.length ? `${short.length === 1 ? short[0].name : plural(short.length, "account")} will run short.` : "Each one covers what's due."}
+      facts={[<>Looking ahead to <b>{shortDate(d.payday)}</b></>, <>Everyday spending isn&apos;t counted ahead</>]} action={newAccount} />
+    {waiting > 0 && <div className="mp-banner" role="status"><p><b>{plural(waiting, "regular payment")} with no account chosen.</b> {waiting === 1 ? "It uses" : "They use"} {d.accounts[0].name} until you choose.</p><button className="mp-btn" onClick={() => open(assignForm(s))}>Choose accounts</button></div>}
+    <div className="mp-grid">
+      <Card icon="accounts" title="Your accounts" className="w12" aside={d.accounts.length > 1 && <button className="mp-btn mp-btn-small" onClick={() => open(transferForm(s, d.today))}><Icon name="swap" size={14} /> Move money</button>}>
+        <ul className="mp-accounts">{d.accounts.map((x) => {
+          const fix = topUp(d, x);
+          return <li key={x.id}>
+            <div className="mp-row"><button className="mp-name" onClick={() => open(accountForm(s, d.today, x))}><b>{x.name} <Icon name="edit" size={13} /></b></button><b className="mp-sum">{gbp(x.balance)}</b></div>
+            <small>{x.out || x.in ? `${gbp(x.out)} due out, ${gbp(x.in)} due in` : "Nothing due"}</small>
+            {x.short && <p><Pill kind="warn">{x.balance < 0 ? "Overdrawn" : `${gbp(-x.low)} short${x.short > d.today ? ` from ${shortDate(x.short)}` : ""}`}</Pill>{fix && <button className="mp-link" onClick={() => open(transferForm(s, d.today, { from: fix.from.id, to: x.id, amount: fix.amount }))}>Top up</button>}</p>}
+          </li>;
+        })}</ul>
+      </Card>
+      <Card icon="bills" title="Coming up" className="w6" aside={<select className="mp-pick" value={a.id} aria-label="Show account" onChange={(e) => setPicked(e.target.value)}>{d.accounts.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}>
+        {a.items.length ? <ul className="mp-coming">{a.items.map((b, i, all) => <li key={b.bill.id + b.date} className={b.kind === "income" ? "in" : undefined}>
+          <span><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} /></span><b>{b.bill.name}</b><span>{b.kind === "income" ? "+" : ""}{gbp(b.bill.amount)}</span>{firstOf(all, i) ? <PayBill item={b} /> : <i />}</li>)}</ul>
+          : <Empty>Nothing due from {a.name} by {shortDate(d.payday)}.</Empty>}
+        <button className="mp-btn mp-btn-soft mp-push" onClick={() => open(assignForm(s))}>Change which account pays what</button>
+      </Card>
+      <Card tone="forest" icon="line" title={`Latest in ${a.name}`} className="w6">
+        {history.length ? <ul className="mp-latest">{history.map(({ e, n }) => <li key={e.id}><span><b>{e.name}</b><small>{relativeDay(e.date, d.today)}</small></span><span><b>{n > 0 ? "+" : "−"}{gbp(Math.abs(n))}</b>{e.kind === "move" && <button className="mp-link" onClick={() => update((x) => removeEntry(x, e.id), "Move undone")}>Undo move</button>}</span></li>)}</ul>
+          : <Empty>What goes in and out shows up here.</Empty>}
+      </Card>
+    </div>
+  </>;
+}
 
 // ---------- Budgets ----------
 
@@ -423,7 +486,7 @@ function Slider({ label, value, max, by, text, onChange }: { label: string; valu
 // ---------- Bills ----------
 
 export function Bills({ s, d, open }: ViewProps) {
-  const newBill = <button className="mp-btn" onClick={() => open(billForm(d.today))}><Icon name="plus" size={15} /> Add a bill</button>;
+  const newBill = <button className="mp-btn" onClick={() => open(billForm(s, d.today))}><Icon name="plus" size={15} /> Add a bill</button>;
   // Debt payments on a fixed day are due like any bill.
   const due = d.multi ? d.agenda.filter((a) => a.kind !== "income") : d.due;
   const dueSum = add(due.map((b) => b.bill.amount));
@@ -460,7 +523,7 @@ export function Bills({ s, d, open }: ViewProps) {
           const last = i.auto ? s.ledger.findLast((e) => e.auto && e.ref === i.id && diffDays(e.date, d.today) <= 31) : undefined;
           return (
             <li key={i.id}><div>
-              <button className="mp-name" onClick={() => open(incomeForm(s, d.today, i))}><span><b>{i.name} <Icon name="edit" size={13} /></b><small><DateTag date={i.next} today={d.today} unsure={i.unsure} />{i.auto && ", automatic"}</small></span></button>
+              <button className="mp-name" onClick={() => open(incomeForm(s, d.today, i))}><span><b>{i.name} <Icon name="edit" size={13} /></b><small><DateTag date={i.next} today={d.today} unsure={i.unsure} />{i.auto && ", automatic"}{hasAccounts(s) && `, ${accountName(s, accountFor(s, i.account))}`}</small></span></button>
               {last && <small className="mp-came">Added {relativeDay(last.date, d.today).replace("Today", "today").replace("Yesterday", "yesterday")} <button className="mp-link" aria-label={`${i.name} didn't arrive`} onClick={() => update((x) => removeEntry(x, last.id), `${i.name} taken back out. ${gbp(last.amount)} left the bank.`)}>Didn&apos;t arrive?</button></small>}
             </div><span>+{gbp(i.amount)}</span><PayBill item={{ bill: i, date: i.next, kind: "income" }} /></li>
           );
@@ -481,11 +544,11 @@ export function Bills({ s, d, open }: ViewProps) {
   </>;
 }
 
-function BillList({ title, total, items, d, open }: ViewProps & { title: string; total?: number; items: DueBill[] }) {
+function BillList({ title, total, items, s, d, open }: ViewProps & { title: string; total?: number; items: DueBill[] }) {
   return <div>
     <h3>{title}{total !== undefined && <b>{gbp(total)}</b>}</h3>
     {items.length ? <ul className={d.multi ? "mp-bills cols" : "mp-bills"}>{items.map((b, i) => (
-      <li key={b.bill.id + b.date}><button className="mp-name" onClick={() => open(b.kind === "debt" ? debtForm(d.debts.find((x) => x.id === b.bill.id)) : billForm(d.today, b.bill))}><span><b>{b.bill.name} <Icon name="edit" size={13} /></b><small><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} />{b.bill.note && `, ${b.bill.note}`}</small></span></button><span>{gbp(b.bill.amount)}</span>{firstOf(items, i) ? <PayBill item={b} /> : <i />}</li>
+      <li key={b.bill.id + b.date}><button className="mp-name" onClick={() => open(b.kind === "debt" ? debtForm(s, d.debts.find((x) => x.id === b.bill.id)) : billForm(s, d.today, b.bill))}><span><b>{b.bill.name} <Icon name="edit" size={13} /></b><small><DateTag date={b.date} today={d.today} unsure={b.bill.unsure} />{hasAccounts(s) && `, ${accountName(s, accountFor(s, b.bill.account))}`}{b.bill.note && `, ${b.bill.note}`}</small></span></button><span>{gbp(b.bill.amount)}</span>{firstOf(items, i) ? <PayBill item={b} /> : <i />}</li>
     ))}</ul> : <Empty>None.</Empty>}
   </div>;
 }
@@ -494,7 +557,7 @@ function BillList({ title, total, items, d, open }: ViewProps & { title: string;
 
 export function Goals({ s, d, open }: ViewProps) {
   const w = words(d);
-  const newGoal = <button className="mp-btn" onClick={() => open(goalForm())}><Icon name="plus" size={15} /> Add a goal</button>;
+  const newGoal = <button className="mp-btn" onClick={() => open(goalForm(s))}><Icon name="plus" size={15} /> Add a goal</button>;
   if (!d.goals.length) return <><Headline main="No goals yet." aside="What are you saving for?" action={newGoal} /><Card><Empty>Set a target and an amount to save each time, and see the date you&apos;ll get there.</Empty></Card></>;
   const left = add(d.goals.map((g) => g.left));
   const saved = add(d.goals.map((g) => Math.min(g.saved, g.target)));
@@ -532,7 +595,7 @@ export function Goals({ s, d, open }: ViewProps) {
       </Card>
       <SaveMore {...{ s, d }} />
       <Card icon="goals" title="All goals" className="w4">
-        <ul className="mp-bills">{d.goals.map((g) => <li key={g.id} className="tall"><button className="mp-name" onClick={() => open(goalForm(g))}><span><b>{g.name} <Icon name="edit" size={13} /></b><small>{g.left ? <>{gbp(g.saved)} of {gbp(g.target)}, {finishText(g.finish, d.today).replace(/^[TN]/, (c) => c.toLowerCase())}</> : "Reached"}</small></span></button>
+        <ul className="mp-bills">{d.goals.map((g) => <li key={g.id} className="tall"><button className="mp-name" onClick={() => open(goalForm(s, g))}><span><b>{g.name} <Icon name="edit" size={13} /></b><small>{g.left ? <>{gbp(g.saved)} of {gbp(g.target)}, {finishText(g.finish, d.today).replace(/^[TN]/, (c) => c.toLowerCase())}</> : "Reached"}</small></span></button>
           <Stepper value={g.perPay} by={500} label={`${g.name} each ${w.one}`} note={`a ${w.one}`} onChange={(v) => update((x) => ({ ...x, goals: x.goals.map((o) => (o.id === g.id ? { ...o, perPay: v } : o)) }))} />
           <Bar value={g.saved / g.target} color="var(--c1)" label={`${gbp(g.saved)} of ${gbp(g.target)}`} /></li>)}</ul>
       </Card>
@@ -580,7 +643,7 @@ function Race({ now, then, text, today }: { now: Finish; then: Finish; text: str
 
 export function Debts({ s, d, open }: ViewProps) {
   const w = words(d);
-  const newDebt = <button className="mp-btn" onClick={() => open(debtForm())}><Icon name="plus" size={15} /> Add a debt</button>;
+  const newDebt = <button className="mp-btn" onClick={() => open(debtForm(s))}><Icon name="plus" size={15} /> Add a debt</button>;
   if (!d.debts.length) return <><Headline main="No debts here." aside="Long may it last." action={newDebt} /><Card><Empty>Add a loan or card to see the date it&apos;s gone and what the interest costs.</Empty></Card></>;
   const owed = add(d.debts.map((x) => x.owed));
   const original = add(d.debts.map((x) => Math.max(x.original, x.owed)));
@@ -623,7 +686,7 @@ export function Debts({ s, d, open }: ViewProps) {
       <Card icon="debts" title="All debts" className={many ? "w12" : "w5"} aside={d.debtsNow > 0 ? <button className="mp-btn mp-btn-small" onClick={() => update((x) => setAside(x, "debt", d.debts.filter((o) => !o.next).map((o) => ({ id: o.id, name: o.name, amount: o.pending })), d.today), `${gbp(d.debtsNow)} paid off`)}>Pay {gbp(d.debtsNow)} now</button> : <Pill>{many ? `${active.length} to clear` : "Paid this period"}</Pill>}>
         {groups.map((g) => <div key={g || "all"} className="mp-group">
           {g && <h3>{g}<b>{gbp(add(d.debts.filter((x) => x.group === g).map((x) => x.owed)))}</b></h3>}
-          <ul className={many ? "mp-bills cols" : "mp-bills"}>{d.debts.filter((x) => (x.group ?? "") === g).map((x) => <li key={x.id} className="tall"><button className="mp-name" onClick={() => open(debtForm(x))}><span><b>{x.name} <Icon name="edit" size={13} /></b><small>{x.owed ? <>{gbp(x.owed)} left{x.apr || !many ? `, ${x.apr ? `${x.apr}%` : "no"} interest` : ""}, {x.finish.paydays === null ? (x.perPay ? "never gone at this rate" : "no payments yet") : `gone ${x.finish.paydays ? monthShort(x.finish.date!) + " " + x.finish.date!.slice(0, 4) : "this period"}`}</> : "Gone"}{x.owed > 0 && x.next && <>, next <DateTag date={x.next} today={d.today} unsure={x.unsure} /></>}</small>{x.note && <small className="mp-notetext">{x.note}</small>}</span></button>
+          <ul className={many ? "mp-bills cols" : "mp-bills"}>{d.debts.filter((x) => (x.group ?? "") === g).map((x) => <li key={x.id} className="tall"><button className="mp-name" onClick={() => open(debtForm(s, x))}><span><b>{x.name} <Icon name="edit" size={13} /></b><small>{x.owed ? <>{gbp(x.owed)} left{x.apr || !many ? `, ${x.apr ? `${x.apr}%` : "no"} interest` : ""}, {x.finish.paydays === null ? (x.perPay ? "never gone at this rate" : "no payments yet") : `gone ${x.finish.paydays ? monthShort(x.finish.date!) + " " + x.finish.date!.slice(0, 4) : "this period"}`}</> : "Gone"}{x.owed > 0 && x.next && <>, next <DateTag date={x.next} today={d.today} unsure={x.unsure} /></>}</small>{x.note && <small className="mp-notetext">{x.note}</small>}</span></button>
           <Stepper value={x.perPay} by={500} label={`${x.name} each ${w.one}`} note={`a ${w.one}`} onChange={(v) => update((p) => ({ ...p, debts: p.debts.map((o) => (o.id === x.id ? { ...o, perPay: v } : o)) }))} />
           <Bar value={x.original ? 1 - x.owed / Math.max(x.original, x.owed) : 1} color="var(--c0)" label={`${gbp(x.owed)} left of ${gbp(x.original)}`} /></li>)}</ul>
         </div>)}

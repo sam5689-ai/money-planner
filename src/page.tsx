@@ -1,15 +1,16 @@
 
 import { createRoot } from "react-dom/client";
 import { useMemo, useState, type ComponentType } from "react";
-import { derive, newPlan, upToDate, type PayRepeat } from "./model";
+import { derive, hasAccounts, newPlan, upToDate, type PayRepeat } from "./model";
 import { defaultPayday } from "./sample";
 import { payFields, settingsForm } from "./forms";
 import { closeSample, create, openSample, resolveConflict, toggleTheme, undo, useHash, usePlanner, useTheme, useToday, type Sync } from "./store";
 import { Fields, Icon, Sheet, readFields, type Field, type SheetSpec } from "./ui";
-import { Bills, Budgets, Debts, Goals, Overview, BankBanner, IncomeBanner, PaydayBanner, Reports, Spending, type ViewProps } from "./views";
+import { Accounts, ShortBanner, Bills, Budgets, Debts, Goals, Overview, BankBanner, IncomeBanner, PaydayBanner, Reports, Spending, type ViewProps } from "./views";
 
 const VIEWS: { id: string; label: string; View: ComponentType<ViewProps> }[] = [
   { id: "overview", label: "Overview", View: Overview },
+  { id: "accounts", label: "Accounts", View: Accounts },
   { id: "spending", label: "Spending", View: Spending },
   { id: "budgets", label: "Budgets", View: Budgets },
   { id: "bills", label: "Bills", View: Bills },
@@ -53,7 +54,8 @@ function PlannerPage() {
       </nav>
         <div className="mp-tools">
           <button onClick={toggleTheme} aria-label={theme === "dark" ? "Use light mode" : "Use dark mode"} title={theme === "dark" ? "Light mode" : "Dark mode"}><Icon name={theme === "dark" ? "sun" : "moon"} /></button>
-          <button onClick={() => setSheet(settingsForm(plan, d))} aria-label={d.multi ? "Bank balance" : "Bank and payday"} title={d.multi ? "Bank balance" : "Bank and payday"}><Icon name="gear" /></button>
+          <a href="#accounts" className="mp-phone" aria-label="Accounts" aria-current={view.id === "accounts" ? "page" : undefined}><Icon name="accounts" /></a>
+          {!(d.multi && hasAccounts(plan)) && <button onClick={() => setSheet(settingsForm(plan, d))} aria-label={d.multi ? "Bank balance" : "Bank and payday"} title={d.multi ? "Bank balance" : "Bank and payday"}><Icon name="gear" /></button>}
         </div>
       <main className="mp-main">
         {snap.sample && <div className="mp-banner" role="status"><p><b>This is example money.</b> Try anything, nothing is saved.</p><button className="mp-btn" onClick={closeSample}>Set up my own</button></div>}
@@ -61,6 +63,7 @@ function PlannerPage() {
         <BankBanner {...props} />
         <PaydayBanner {...props} />
         <IncomeBanner {...props} />
+        {view.id === "overview" && <ShortBanner {...props} />}
         <div key={view.id} className="mp-view"><view.View {...props} /></div>
       </main>
       {sheet && <Sheet spec={sheet} onClose={() => setSheet(null)} />}

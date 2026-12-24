@@ -4,6 +4,7 @@ A budgeting app that works out what's safe to spend each day after bills, saving
 
 - One payday, or several incomes on different dates
 - Regular income that adds itself on the day, or asks first
+- One bank balance, or several accounts, with a warning when one will run short
 - Weekly or monthly budgets; weekly ones scale to the length of the month
 - Bills, goals and debts, with dates to tick off as money moves
 - Reports, light and dark mode, phone and desktop
@@ -26,7 +27,7 @@ The browser test needs Chromium: run `npx playwright install chromium`, or set `
 | --- | --- |
 | `src/model.ts` | All the sums and dates. No screen code. Money is in whole pence. |
 | `src/store.ts` | Saving, syncing between devices and undo |
-| `src/views.tsx` | The seven pages |
+| `src/views.tsx` | The eight pages |
 | `src/forms.ts`, `src/ui.tsx`, `src/charts.tsx` | Forms, shared parts and charts |
 | `src/sample.ts` | The made-up example plan |
 

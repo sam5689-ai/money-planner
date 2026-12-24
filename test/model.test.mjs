@@ -47,3 +47,21 @@ test('automatic income',()=>{const w={...inc('cb',2500,'2026-12-22'),repeat:'wee
  a.equal(M.upToDate({...u,incomes:[w]},'2027-01-06').ledger.length,3);
  for(const x of [{unsure:true},{next:'2020-01-01'},{auto:undefined},{done:true}])a.equal(M.upToDate({...s,incomes:[{...w,...x}]},'2027-01-06').ledger.length,0);
  a.equal(M.upToDate({...s,incomes:[{...w,repeat:'once'}]},'2027-01-06').ledger.length,1);a.ok(!M.isPlannerState({...s,incomes:[{...w,auto:'yes'}]}))});
+test('accounts',()=>{let s={...base(),opening:0,needsBank:true,incomes:[{...inc('pay',50000,'2026-12-30'),account:'m'}],bills:[{...inc('rent',30000,'2026-12-28'),account:'j'},inc('phone',2000,'2026-12-27')],debts:[{id:'d',name:'D',original:9000,before:9000,apr:0,perPay:1000,next:'2026-12-26',day:26,account:'j'}],goals:[{id:'g',name:'G',target:9000,before:0,perPay:500,account:'j'}]};
+ s=M.addEntry(s,{date:T,kind:'spend',name:'before accounts',amount:700});a.equal(s.ledger[0].account,undefined);
+ s=M.saveAccount(s,{id:'m',name:'Main'},40000,T);a.equal(M.bankOf(s),40000);a.equal(s.needsBank,undefined);s=M.saveAccount(s,{id:'j',name:'Joint'},10000,T);
+ const bal=x=>Object.fromEntries(M.derive(x,T).accounts.map(v=>[v.id,v.balance]));a.deepEqual(bal(s),{m:40000,j:10000});
+ let d=M.derive(s,T);const j=d.accounts[1];a.equal(j.low,-21000);a.equal(j.short,'2026-12-28');a.equal(d.accounts[0].short,null);a.equal(d.accounts[0].low,38000);
+ const fix=M.topUp(d,j);a.equal(fix.from.id,'m');a.equal(fix.amount,21000);
+ // moving money changes the accounts, not the total
+ const t=M.transfer(s,'m','j',21000,T);a.deepEqual(bal(t),{m:19000,j:31000});a.equal(M.derive(t,T).bank,50000);a.equal(M.derive(t,T).safe,d.safe);a.equal(M.derive(t,T).accounts[1].short,null);a.deepEqual(bal(M.removeEntry(t,t.ledger.at(-1).id)),bal(s));a.equal(M.transfer(s,'m','m',5,T),s);
+ // each kind of payment uses its own account, or the first
+ let p=M.payBill(M.payBill(s,'rent',T),'phone',T);a.deepEqual(bal(p),{m:38000,j:-20000});p=M.receiveIncome(M.payDebt(p,'d',T),'pay',50000,T);a.deepEqual(bal(p),{m:88000,j:-21000});p=M.setAside(p,'goal',[{id:'g',name:'G',amount:500}],T);a.equal(bal(p).j,-21500);
+ a.equal(M.derive(p,T).bank,M.bankSeries(p,T,T,T)[0].balance);a.ok(M.isPlannerState(JSON.parse(JSON.stringify(p))));
+ const auto={...s,incomes:[{...s.incomes[0],auto:true,account:'j'}]};a.equal(M.derive(auto,'2026-12-30').accounts[1].balance,60000);
+ // correcting, renaming and removing
+ const c=M.saveAccount(s,{id:'j',name:'Ours'},12000,T);a.equal(bal(c).j,12000);a.equal(c.accounts[1].name,'Ours');a.equal(M.derive(c,T).bank,52000);a.equal(M.saveAccount(s,{id:'j',name:'Joint'},10000,T).ledger.length,1);
+ let r=M.removeAccount(t,'j');a.equal(M.bankOf(r),19000);a.equal(M.derive(r,T).accounts[0].items.length,4);r=M.removeAccount(r,'m');a.equal(r.accounts,undefined);a.equal(M.bankOf(r),19000);a.equal(M.derive(M.setBank(r,100,T),T).bank,100);
+ // a plan with one payday
+ const g=M.getPaid(M.saveAccount({...base(),pay:{...base().pay,account:'z'}},{id:'z',name:'Z'},100,T),300000,T);a.equal(bal(g).z,300100);
+ a.ok(!M.isPlannerState({...s,accounts:[{id:'m',name:'M',opening:1.5}]}))});

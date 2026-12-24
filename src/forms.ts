@@ -1,6 +1,6 @@
 import {
-  MAX_BUDGETS, dayOf, freeColor, setBank, step, uid,
-  hasIncomes, type Bill, type Budget, type Income, type DebtView, type Derived, type GoalView, type PayRepeat, type PlannerState, type Repeat,
+  MAX_ACCOUNTS, MAX_BUDGETS, accountFor, accountName, gbp, hasAccounts, removeAccount, saveAccount, transfer, dayOf, freeColor, setBank, step, uid,
+  hasIncomes, type Account, type AccountView, type Bill, type Budget, type Income, type DebtView, type Derived, type GoalView, type PayRepeat, type PlannerState, type Repeat,
 } from "./model";
 import { say, update } from "./store";
 import type { Field, SheetSpec, Values } from "./ui";
@@ -24,7 +24,12 @@ const without = <T extends { id: string }>(xs: T[], id: string) => xs.filter((x)
 const put = <T extends { id: string }>(xs: T[], x: T) =>
   xs.some((o) => o.id === x.id) ? xs.map((o) => (o.id === x.id ? x : o)) : [...xs, x];
 
-export function billForm(today: string, bill?: Bill): SheetSpec {
+/** A choice of account, once there are any. */
+const accountField = (s: PlannerState, label: string, value?: string): Field[] => hasAccounts(s)
+  ? [{ name: "account", label, type: "select", value: accountFor(s, value), options: s.accounts!.map((a) => ({ value: a.id, label: a.name })) }] : [];
+const picked = (v: Values) => (v.account ? { account: v.account as string } : {});
+
+export function billForm(s: PlannerState, today: string, bill?: Bill): SheetSpec {
   return {
     title: bill ? "Edit bill" : "Add a bill",
     submit: bill ? "Save" : "Add bill",
@@ -33,6 +38,7 @@ export function billForm(today: string, bill?: Bill): SheetSpec {
       { name: "amount", label: "Amount", type: "money", min: 1, value: bill && money(bill.amount) },
       { name: "next", label: "Next due", type: "date", value: bill?.next ?? today, hint: bill?.unsure ? "This date is a guess. Saving confirms it." : undefined },
       { name: "repeat", label: "Repeats", type: "select", value: bill?.repeat ?? "monthly", options: BILL_OPTIONS },
+      ...accountField(s, "Paid from", bill?.account),
       { name: "note", label: "Note", type: "text", optional: true, value: bill?.note },
     ],
     onSubmit: (v) => {
@@ -41,7 +47,7 @@ export function billForm(today: string, bill?: Bill): SheetSpec {
         id: bill?.id ?? uid(), name: v.name as string, amount: v.amount as number, next, repeat: v.repeat as Repeat,
         // Keep "the 31st" when only the name or amount changed.
         day: bill && bill.next === next ? bill.day : dayOf(next),
-        ...(v.note ? { note: v.note as string } : {}),
+        ...(v.note ? { note: v.note as string } : {}), ...picked(v),
       };
       update((s) => ({ ...s, bills: put(s.bills, saved) }), bill ? `${saved.name} saved` : `${saved.name} added`);
     },
@@ -55,7 +61,7 @@ export function billForm(today: string, bill?: Bill): SheetSpec {
 /** Adding a second income turns the single payday into the first of several. */
 export function incomeForm(s: PlannerState, today: string, income?: Income): SheetSpec {
   const list = (x: PlannerState): Income[] =>
-    x.incomes?.length ? x.incomes : [{ id: "payday", name: "Payday", amount: x.pay.amount, next: x.pay.next, repeat: x.pay.every, day: x.pay.day }];
+    x.incomes?.length ? x.incomes : [{ id: "payday", name: "Payday", amount: x.pay.amount, next: x.pay.next, repeat: x.pay.every, day: x.pay.day, ...(x.pay.account ? { account: x.pay.account } : {}) }];
   return {
     title: income ? "Edit money in" : "Add money in",
     submit: income ? "Save" : "Add",
@@ -66,13 +72,14 @@ export function incomeForm(s: PlannerState, today: string, income?: Income): She
       { name: "repeat", label: "Repeats", type: "select", value: income?.repeat ?? "monthly", options: BILL_OPTIONS },
       { name: "arrives", label: "On the day", type: "select", value: income?.auto ? "auto" : "ask", options: [{ value: "ask", label: "Ask me if it's arrived" }, { value: "auto", label: "Add it automatically" }],
         hint: "Automatic suits money that's always the same amount." },
+      ...accountField(s, "Goes into", income?.account),
     ],
     onSubmit: (v) => {
       const next = v.next as string;
       const saved: Income = {
         id: income?.id ?? uid(), name: v.name as string, amount: v.amount as number, next, repeat: v.repeat as Repeat,
         day: income && income.next === next ? income.day : dayOf(next),
-        ...(v.arrives === "auto" ? { auto: true } : {}),
+        ...(v.arrives === "auto" ? { auto: true } : {}), ...picked(v),
       };
       update((x) => ({ ...x, incomes: put(list(x), saved) }), income ? `${saved.name} saved` : `${saved.name} added`);
     },
@@ -83,7 +90,7 @@ export function incomeForm(s: PlannerState, today: string, income?: Income): She
   };
 }
 
-export function goalForm(goal?: GoalView): SheetSpec {
+export function goalForm(s: PlannerState, goal?: GoalView): SheetSpec {
   return {
     title: goal ? "Edit goal" : "Add a goal",
     submit: goal ? "Save" : "Add goal",
@@ -92,12 +99,13 @@ export function goalForm(goal?: GoalView): SheetSpec {
       { name: "target", label: "How much do you need?", type: "money", min: 1, value: goal && money(goal.target) },
       { name: "saved", label: "Already saved", type: "money", optional: true, value: goal ? money(goal.saved) : undefined, hint: "Changing this doesn't touch your bank balance" },
       { name: "perPay", label: "Save each time", type: "money", optional: true, value: goal && money(goal.perPay) },
+      ...accountField(s, "Taken from", goal?.account),
     ],
     onSubmit: (v) => {
       const moved = goal ? goal.saved - goal.before : 0;
       const saved = {
         id: goal?.id ?? uid(), name: v.name as string, target: v.target as number,
-        before: (v.saved as number) - moved, perPay: v.perPay as number,
+        before: (v.saved as number) - moved, perPay: v.perPay as number, ...picked(v),
       };
       update((s) => ({ ...s, goals: put(s.goals, saved) }), goal ? `${saved.name} saved` : `${saved.name} added`);
     },
@@ -108,7 +116,7 @@ export function goalForm(goal?: GoalView): SheetSpec {
   };
 }
 
-export function debtForm(debt?: DebtView): SheetSpec {
+export function debtForm(s: PlannerState, debt?: DebtView): SheetSpec {
   return {
     title: debt ? "Edit debt" : "Add a debt",
     submit: debt ? "Save" : "Add debt",
@@ -119,6 +127,7 @@ export function debtForm(debt?: DebtView): SheetSpec {
       { name: "apr", label: "Interest a year", type: "percent", value: debt ? String(debt.apr) : "" },
       { name: "perPay", label: "Pay each time", type: "money", optional: true, value: debt && money(debt.perPay) },
       { name: "next", label: "Next payment", type: "date", optional: true, value: debt?.next, hint: debt?.unsure ? "This date is a guess. Saving confirms it." : "For a fixed monthly date. Leave empty to pay whenever." },
+      ...accountField(s, "Paid from", debt?.account),
       { name: "note", label: "Note", type: "text", optional: true, value: debt?.note },
     ],
     onSubmit: (v) => {
@@ -127,6 +136,7 @@ export function debtForm(debt?: DebtView): SheetSpec {
       const saved = {
         id: debt?.id ?? uid(), name: v.name as string, original: Math.max(owed, v.original as number),
         before: owed + paid, apr: v.apr as number, perPay: v.perPay as number,
+        ...picked(v),
         ...(debt?.group ? { group: debt.group } : {}),
         ...(v.note ? { note: v.note as string } : {}),
         ...(v.next ? { next: v.next as string, day: debt?.next === v.next && debt.day ? debt.day : dayOf(v.next as string) } : {}),
@@ -188,9 +198,9 @@ export function settingsForm(s: PlannerState, d: Derived): SheetSpec {
     onSubmit: (v) => update((x) => setBank(x, v.bank as number, d.today), "Balance saved"),
   };
   return {
-    title: "Bank and payday",
+    title: hasAccounts(s) ? "Payday" : "Bank and payday",
     submit: "Save",
-    fields: payFields({ bank: d.bank, pay: s.pay.amount, next: s.pay.next, every: s.pay.every }),
+    fields: [...payFields({ bank: d.bank, pay: s.pay.amount, next: s.pay.next, every: s.pay.every }).filter((f) => f.name !== "bank" || !hasAccounts(s)), ...accountField(s, "Pay goes into", s.pay.account)],
     onSubmit: (v: Values) =>
       update((x) => {
         const next = v.next as string;
@@ -200,10 +210,83 @@ export function settingsForm(s: PlannerState, d: Derived): SheetSpec {
         const start = same ? x.pay.start : step(next, every, day, -1);
         const moved = {
           ...x,
-          pay: { amount: v.pay as number, next, every, day, start },
+          pay: { amount: v.pay as number, next, every, day, start, ...picked(v) },
           shifts: x.shifts.map((m) => (m.period === x.pay.start ? { ...m, period: start } : m)),
         };
-        return setBank(moved, v.bank as number, d.today);
+        return hasAccounts(moved) ? moved : setBank(moved, v.bank as number, d.today);
       }, "Saved"),
+  };
+}
+
+export function accountForm(s: PlannerState, today: string, account?: AccountView): SheetSpec | null {
+  if (!account && (s.accounts?.length ?? 0) >= MAX_ACCOUNTS) {
+    say(`${MAX_ACCOUNTS} accounts is the most you can have.`);
+    return null;
+  }
+  return {
+    title: account ? "Edit account" : "Add an account",
+    submit: account ? "Save" : "Add account",
+    fields: [
+      { name: "name", label: "Name", type: "text", value: account?.name },
+      { name: "balance", label: "In it now", type: "money", allowNegative: true, value: account && money(account.balance),
+        hint: !hasAccounts(s) ? "Your accounts added together become your bank total, in place of the single balance." : account ? "Correct this from your banking app now and then" : "Use a minus if it's overdrawn" },
+    ],
+    onSubmit: (v) => {
+      const saved = { id: account?.id ?? uid(), name: v.name as string };
+      update((x) => saveAccount(x, saved, v.balance as number, today), account ? `${saved.name} saved` : `${saved.name} added`);
+    },
+    remove: account && {
+      label: "Remove account",
+      onRemove: () => update((x) => removeAccount(x, account.id),
+        (s.accounts?.length ?? 0) > 1 ? `${account.name} removed, along with the ${gbp(account.balance)} in it` : `${account.name} removed. Back to a single bank balance.`),
+    },
+  };
+}
+
+export function transferForm(s: PlannerState, today: string, start: { from?: string; to?: string; amount?: number } = {}): SheetSpec {
+  const accounts = s.accounts ?? [];
+  const options = accounts.map((a: Account) => ({ value: a.id, label: a.name }));
+  const from = start.from ?? accounts.find((a) => a.id !== start.to)?.id;
+  return {
+    title: "Move money", submit: "Move it",
+    fields: [
+      { name: "from", label: "From", type: "select", value: from, options },
+      { name: "to", label: "To", type: "select", value: start.to ?? accounts.find((a) => a.id !== from)?.id, options },
+      { name: "amount", label: "Amount", type: "money", min: 1, value: start.amount ? money(start.amount) : undefined, hint: "This records it here. Make the transfer in your banking app too." },
+    ],
+    onSubmit: (v) => {
+      if (v.from === v.to) return say("Pick two different accounts. Nothing was moved.");
+      update((x) => transfer(x, v.from as string, v.to as string, v.amount as number, today),
+        `${gbp(v.amount as number)} moved to ${accountName(s, v.to as string)}`);
+    },
+  };
+}
+
+type Placed = { id: string; name: string; account?: string };
+/** Everything regular that uses an account, by the list it lives in. */
+const placed = (s: PlannerState) => ({
+  incomes: (s.incomes ?? []).filter((x) => !x.done), bills: s.bills.filter((x) => !x.done), debts: s.debts.filter((x) => x.perPay > 0), goals: s.goals.filter((x) => x.perPay > 0),
+});
+export const unplaced = (s: PlannerState) =>
+  hasAccounts(s) ? Object.values(placed(s)).flat().filter((x: Placed) => !accountName(s, x.account)).length : 0;
+
+/** One screen to say which account every regular payment uses. */
+export function assignForm(s: PlannerState): SheetSpec {
+  const lists = placed(s);
+  const first = accountName(s, accountFor(s));
+  const options = [{ value: "", label: `Not chosen (uses ${first})` }, ...s.accounts!.map((a) => ({ value: a.id, label: a.name }))];
+  const fields = Object.entries(lists).flatMap(([list, xs]) => xs.map((x): Field => ({
+    name: `${list}:${x.id}`, label: `${x.name}, ${"perPay" in x ? gbp(x.perPay) : gbp(x.amount)}${list === "incomes" ? " in" : ""}`,
+    type: "select", optional: true, options, value: accountName(s, x.account) ? x.account : "",
+  })));
+  return {
+    title: "Which account for each?", submit: "Save", fields,
+    onSubmit: (v) => {
+      const set = <T extends Placed>(list: string, xs: T[]) => xs.map((x) => {
+        const account = v[`${list}:${x.id}`] as string | undefined;
+        return account && account !== x.account ? { ...x, account } : x;
+      });
+      update((x) => ({ ...x, bills: set("bills", x.bills), debts: set("debts", x.debts), goals: set("goals", x.goals), ...(x.incomes && { incomes: set("incomes", x.incomes) }) }), "Accounts saved");
+    },
   };
 }
