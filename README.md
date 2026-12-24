@@ -28,10 +28,11 @@ The browser test needs Chromium: run `npx playwright install chromium`, or set `
 | --- | --- |
 | `src/model.ts` | All the sums and dates. No screen code. Money is in whole pence. |
 | `src/store.ts` | Saving, syncing between devices and undo |
+| `src/merge.ts` | Puts two people's changes to the shared plan together |
 | `src/views.tsx` | The eight pages |
 | `src/forms.ts`, `src/ui.tsx`, `src/charts.tsx` | Forms, shared parts and charts |
 | `src/sample.ts` | The made-up example plan |
 
-`npm run build` writes three files to `site/`: `index.html`, `planner.css` and `app.js`. The app runs as a claude.ai artifact and keeps each person's plan in that artifact's private database. Updating this repository doesn't update the artifact by itself.
+`npm run build` writes three files to `site/`: `index.html`, `planner.css` and `app.js`. The app runs as a claude.ai artifact and keeps plans in that artifact's private database. The owner and the people they make Editors share one plan, `shared/plan`; the artifact's rules (`{path: "shared", read: "admin", write: "admin"}`) close it to everyone else, who each get a private plan of their own. Updating this repository doesn't update the artifact by itself.
 
 No one's real figures belong in this repository.

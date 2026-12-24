@@ -18,9 +18,12 @@ const p2=await ctx();await p2.goto(U);out('second device sees it',await p2.getBy
 await p2.getByLabel('Add spending').fill('bus 2');await p2.getByLabel('Add spending').press('Enter');await wait(2000);out('live update',await p.getByText('£1,259.50').count()>0);
 db.down=true;await q.fill('lunch 10');await q.press('Enter');await wait(1200);out('offline banner',await p.getByText('No connection.').count()===1);
 db.down=false;await p2.getByLabel('Add spending').fill('tea 1');await p2.getByLabel('Add spending').press('Enter');await wait(1500);
-await p.evaluate(()=>dispatchEvent(new Event('online')));await p.getByText('another device').waitFor();out('conflict caught',true);
-await p.getByRole('button',{name:'This one'}).click();await wait(1000);out('kept mine',JSON.parse(db.store.json).ledger.some(e=>e.name==='Lunch'));
-await p.reload();out('reload',await p.getByText('£1,249.50').first().waitFor().then(()=>true));
+await p.evaluate(()=>dispatchEvent(new Event('online')));await wait(1500);const has=n=>JSON.parse(db.store.json).ledger.some(e=>e.name===n);out('changes on two devices joined',has('Lunch')&&has('Tea'));
+await p.reload();out('reload',await p.getByText('£1,248.50').first().waitFor().then(()=>true));
+// nothing to compare with: asks which to keep
+db.down=true;await q.fill('soup 1');await q.press('Enter');await wait(1000);await p.evaluate(()=>{for(const k of Object.keys(localStorage)){const x=JSON.parse(localStorage[k].startsWith('{')?localStorage[k]:'{}');if(x.base){delete x.base;localStorage[k]=JSON.stringify(x)}}});
+db.down=false;db.store={...db.store,rev:db.store.rev+1,save:'elsewhere'};await p.reload();await p.getByText('another device').waitFor();out('conflict caught',!has('Soup'));
+await p.getByRole('button',{name:'This one'}).click();await wait(1000);out('kept mine',has('Soup'));
 for(const [h,btn,f] of [['goals','Add a goal',{'What for?':'Trip','How much do you need?':'500','Save each time':'50'}],['debts','Add a debt',{'Name':'Card','Still owed':'900','Interest a year':'20','Pay each time':'10'}],['budgets','Add a budget',{'Name':'Pets','Limit':'40'}]]){await p.goto(U+'#'+h);await p.getByRole('button',{name:btn}).click();for(const k in f)await p.getByLabel(k,{exact:true}).fill(f[k]);await p.locator('.mp-sheet [type=submit]').click();out('form '+h,await p.getByText(Object.values(f)[0]).count()>0)}
 await p.goto(U+'#debts');out('never clears',await p.getByText("won't clear").count()>0);
 for(const v of V){await p.goto(U+'#'+v);await wait(150)}

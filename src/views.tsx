@@ -10,7 +10,7 @@ import { accountForm, assignForm, findTransfer, regularForm, transferForm, unpla
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
-export interface ViewProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void }
+export interface ViewProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void; shared?: boolean }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const add = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -135,7 +135,7 @@ export function Overview(p: ViewProps) {
     <div className="mp-overview">
       <div className="mp-col">
         <div className="mp-hero">
-          <p className="mp-date">{longDate(d.today)}</p>
+          <p className="mp-date">{longDate(d.today)}{p.shared && ", shared plan"}</p>
           <h1>{s.needsBank ? "What's in the bank today?" : d.safe < 0 ? `You're ${gbp(-d.safe)} short ${d.multi ? `by ${shortDate(d.lowDate!)}` : "before payday"}.` : d.perDay === 0 ? `Hold off spending until ${d.multi ? "more comes in" : "payday"}.` : `You can spend ${gbp(d.perDay)} a day.`}{" "}
             <em>{s.needsBank ? "Then you'll see what's safe." : d.safe < 0 ? "Something can wait." : hot ? `Go easy on ${hot.name.toLowerCase()}.` : "You're on pace."}</em></h1>
           <p>{next ? <>{next.bill.name} takes <b>{gbp(next.bill.amount)}</b> {next.date < d.today ? "and is late" : /^T/.test(relativeDay(next.date, d.today)) ? relativeDay(next.date, d.today).toLowerCase() : `on ${shortDate(next.date)}`}</> : "No bills left before payday"}</p>

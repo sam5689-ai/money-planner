@@ -32,9 +32,10 @@ function PlannerPage() {
   if (!plan || !d) {
     return (
       <div className="mp" data-theme={theme}>
-        {snap.status === "setup" ? <Setup today={today} /> : (
+        {snap.status === "setup" ? <Setup today={today} guest={snap.guest} /> : (
           <main className="mp-wait" role="status">
-            {snap.status === "loading" ? "Opening your plan…" : <>
+            {snap.status === "loading" ? "Opening your plan…" : snap.status === "waiting" ? <p>The shared plan isn&apos;t ready yet. Ask the person who invited you to open their Money Planner once. This page opens by itself after that.</p>
+              : snap.status === "gone" ? <p>You can&apos;t open the shared plan right now. Ask the person who shared it to check you&apos;re still an Editor.</p> : <>
               <p>Your plan isn&apos;t answering yet. Check your connection. It opens by itself once it does.</p>
               <button className="mp-btn mp-btn-soft" onClick={openSample}>Look around with example money</button></>}
           </main>
@@ -42,7 +43,7 @@ function PlannerPage() {
       </div>
     );
   }
-  const props: ViewProps = { s: plan, d, open: setSheet };
+  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared };
   return (
     <div className="mp" data-theme={theme}>
       <a href="#overview" className="mp-home" aria-label="Money Planner">£</a>
@@ -109,7 +110,7 @@ function keepDraft(form: HTMLFormElement) {
   }
 }
 
-function Setup({ today }: { today: string }) {
+function Setup({ today, guest }: { today: string; guest: boolean }) {
   const [draft] = useState(readDraft);
   const fill = (f: Field): Field => ({ ...f, value: draft[f.name] ?? f.value });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -121,6 +122,7 @@ function Setup({ today }: { today: string }) {
         <h1>Know what&apos;s safe to spend. <em>Every day until payday.</em></h1>
         <p>Start with what&apos;s in the bank and when you&apos;re next paid. You can add bills, goals and debts afterwards.</p>
         <button className="mp-btn mp-btn-soft" onClick={openSample}>Look around with example money</button>
+        {guest && <p className="mp-sub">Meant to be sharing someone&apos;s plan? Ask them to make you an Editor, then open this page again.</p>}
       </div>
       <form noValidate className="mp-card mp-paper" onInput={(e) => keepDraft(e.currentTarget)} onSubmit={(e) => {
         e.preventDefault();
