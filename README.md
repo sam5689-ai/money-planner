@@ -9,6 +9,7 @@ A budgeting app that works out what's safe to spend each day after bills, saving
 - Weekly or monthly budgets; weekly ones scale to the length of the month
 - Bills, goals and debts, with dates to tick off as money moves
 - Receipts and bank screenshots read by Claude, checked by you before they're added
+- Spending by budget or by shop, for this period or since the start
 - Reports, light and dark mode, phone and desktop
 
 ## Working on it

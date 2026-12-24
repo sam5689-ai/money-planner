@@ -526,6 +526,32 @@ export function guessBudget(s: PlannerState, name: string): string | undefined {
   }
 }
 
+/** Branches and store numbers count as the same shop: "Tesco Express 3021" is Tesco. */
+export function shopOf(name: string): string {
+  const clean = name.replace(/[’']/g, "").replace(/\s+/g, " ").trim();
+  let short = clean.replace(/\.(co\.uk|com)\b.*$/i, "");
+  for (let was = ""; was !== short;) {
+    was = short;
+    short = short.replace(/\s+(?:#?\d+|stores?|express|extra|metro|superstore|supermarkets?|local|online|petrol|ltd|plc|uk|gb)$/i, "");
+  }
+  return (short || clean).toLowerCase();
+}
+
+export interface Shop { id: string; name: string; total: number; visits: number }
+
+/** Spending added up by shop, biggest first. */
+export function byShop(entries: Entry[]): Shop[] {
+  const shops = new Map<string, Shop>();
+  for (const e of entries) {
+    if (e.kind !== "spend") continue;
+    const id = shopOf(e.name);
+    const shop = shops.get(id) ?? { id, name: e.name, total: 0, visits: 0 };
+    // The shortest way it's been written: "Tesco" rather than "Tesco Express".
+    shops.set(id, { id, name: e.name.length < shop.name.length ? e.name : shop.name, total: shop.total + e.amount, visits: shop.visits + 1 });
+  }
+  return [...shops.values()].sort((a, b) => b.total - a.total);
+}
+
 export function parseQuick(text: string): { name: string; amount: number; income: boolean } | null {
   const t = text.trim();
   const matches = [...t.matchAll(/(?<![\w.,-])(\+)?£?(\d[\d,]*(?:\.\d{1,2})?|\.\d{1,2})(?![\w.,]*\d)(?=\s|$)/g)];

@@ -1,0 +1,3 @@
+import test from 'node:test';import a from 'node:assert/strict';import {byShop,shopOf} from '../src/model.ts';
+test('branches are one shop',()=>{for(const n of ['Tesco','TESCO Express','Tesco Stores 3021','tesco.com','Tesco Extra 12 GB'])a.equal(shopOf(n),'tesco');a.equal(shopOf("Sainsbury's Local"),'sainsburys');a.equal(shopOf('Local'),'local');a.equal(shopOf('Coffee machine'),'coffee machine');a.equal(shopOf('123'),'123')});
+test('added up',()=>{const e=(name,amount,kind='spend')=>({id:name,date:'2026-12-01',kind,name,amount});const r=byShop([e('Tesco Express',500),e('Zoo',600),e('Tesco',300),e('Tesco',9,'income')]);a.deepEqual(r,[{id:'tesco',name:'Tesco',total:800,visits:2},{id:'zoo',name:'Zoo',total:600,visits:1}])});

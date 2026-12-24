@@ -1,7 +1,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  comesIn, isAway, sendTransfer, transfersOf, accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
+  byShop, shopOf, comesIn, isAway, sendTransfer, transfersOf, accountFor, accountName, hasAccounts, signedFor, topUp, addDays, addEntry, bankSeries, diffDays, gbp, getPaid, goalFinish, guessBudget, monthLong, monthRows, monthShort,
   monthYear, moveBudget, MONTHLY_SHARE, nthPayday, payDebt, receiveIncome, setBank, toPence, parseQuick, payBill, relativeDay, removeEntry, setAside, shortDate, simulateDebt, tightest,
   type Entry, type BudgetView, type Derived, type DueBill, type Finish, type PlannerState,
 } from "./model";
@@ -299,16 +299,23 @@ export function PaydayBanner({ s, d, open }: ViewProps) {
 
 // ---------- Spending ----------
 
+/** On a phone the shops sit below their payments, so bring those into view. */
+const showLine = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 export function Spending({ s, d, scan }: ViewProps) {
   const [photo, setPhoto] = useState<Entry | null>(null);
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [split, setSplit] = useState<"budget" | "shop">("budget");
+  const [shop, setShop] = useState<string | null>(null);
   const known = new Set(s.budgets.map((b) => b.id));
   const refOf = (ref?: string) => (ref && known.has(ref) ? ref : "none");
   const source = all ? s.ledger : s.ledger.filter((e) => e.date >= d.start);
+  const shops = byShop(source.filter((e) => !isAway(s, e.account)));
+  const at = shop ? shops.find((x) => x.id === shop) ?? { id: shop, name: shop[0].toUpperCase() + shop.slice(1), total: 0, visits: 0 } : null;
   const rows = source
-    .filter((e) => (all || (e.kind === "spend" && !isAway(s, e.account))) && (!focus || !isAway(s, e.account)) && (!focus || (e.kind === "spend" && refOf(e.ref) === focus)) && e.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .filter((e) => (!shop || (e.kind === "spend" && !isAway(s, e.account) && shopOf(e.name) === shop)) && (all || (e.kind === "spend" && !isAway(s, e.account))) && (!focus || !isAway(s, e.account)) && (!focus || (e.kind === "spend" && refOf(e.ref) === focus)) && e.name.toLowerCase().includes(query.trim().toLowerCase()))
     .map((e, i) => ({ e, i }))
     .sort((a, b) => b.e.date.localeCompare(a.e.date) || b.i - a.i)
     .map((r) => r.e);
@@ -335,9 +342,11 @@ export function Spending({ s, d, scan }: ViewProps) {
       <Card tone="ocean" icon="shield" title="Safe to spend" className="w4">
         <Water level={1 - d.used} /><Dots>{s.needsBank ? "£?" : gbp(d.safe)}</Dots><p>{d.multi ? `your tightest day is ${shortDate(d.lowDate!)}` : `${plural(d.daysLeft, "day")} until payday, ${shortDate(d.payday)}`}</p>
       </Card>
-      <Card icon="spending" title={all ? "Everything" : d.multi ? "This month" : "This pay period"} className="w8" aside={
+      <Card icon="spending" title={at ? at.name : all ? "Everything" : d.multi ? "This month" : "This pay period"} className="w8" aside={
         <div className="mp-switch paper" role="group" aria-label="Which entries"><button aria-pressed={!all} onClick={() => setAll(false)}>This period</button><button aria-pressed={all} onClick={() => setAll(true)}>Everything</button></div>}>
-        <label className="mp-search"><Icon name="search" size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search entries" /><b>{all ? plural(rows.length, "entry").replace("entrys", "entries") : gbp(add(rows.map((e) => e.amount)))}</b></label>
+        <label className="mp-search"><Icon name="search" size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search entries" /><b>{all && !focus && !shop ? plural(rows.length, "entry").replace("entrys", "entries") : gbp(add(rows.map((e) => e.amount)))}</b></label>
+        {at && <p key={at.id} className="mp-at" ref={showLine}><span><b>{gbp(at.total)}</b> {all ? "in all" : d.multi ? "this month" : "this pay period"}, {plural(at.visits, "payment")}{at.visits > 1 && `, about ${gbp(Math.round(at.total / at.visits / 100) * 100)} each`}</span>
+          <button className="mp-link" onClick={() => setShop(null)}>Show every shop</button></p>}
         {rows.length ? <ul className="mp-entries">
           {rows.slice(0, limit).map((e) => (
             <li key={e.id}>
@@ -357,11 +366,17 @@ export function Spending({ s, d, scan }: ViewProps) {
               <button className="mp-round" aria-label={`Delete ${e.name}`} onClick={() => update((x) => removeEntry(x, e.id), `${e.name} deleted`)}><Icon name="trash" size={15} /></button>
             </li>
           ))}
-        </ul> : <Empty>{query || focus ? "Nothing matches." : "Add your first one from the Overview."}</Empty>}
+        </ul> : <Empty>{query || focus || shop ? "Nothing matches." : "Add your first one from the Overview."}</Empty>}
         {rows.length > limit && <button className="mp-btn mp-btn-soft" onClick={() => setLimit(limit + 100)}>Show more</button>}
       </Card>
-      <Card icon="budgets" title="Where it goes" className="w4">
-        {groups.length ? <div className="mp-where">
+      <Card icon="budgets" title="Where it goes" className="w4" aside={
+        <div className="mp-switch paper" role="group" aria-label="Split spending by"><button aria-pressed={split === "budget"} onClick={() => { setSplit("budget"); setShop(null); }}>Budgets</button><button aria-pressed={split === "shop"} onClick={() => { setSplit("shop"); setFocus(null); }}>Shops</button></div>}>
+        {split === "shop" ? (shops.length ? <>
+          <ul className="mp-legend mp-shops">{shops.slice(0, 12).map((x) => (
+            <li key={x.id}><button aria-pressed={shop === x.id} onClick={() => { setShop(shop === x.id ? null : x.id); setQuery(""); }}><span>{x.name}<small>{plural(x.visits, "payment")}</small></span><b>{gbp(x.total)}</b></button></li>
+          ))}</ul>
+          <p className="mp-note">{all ? "Everything so far" : d.multi ? "This month" : "This pay period"}. Press a shop to see its payments</p>
+        </> : <Empty>Nothing to split up yet.</Empty>) : groups.length ? <div className="mp-where">
           <Donut size={150} stroke={16} total={d.spent} slices={budgetSlices(d)} focus={focus} label="Spending by budget" />
           <ul className="mp-legend">{groups.map((g) => (
             <li key={g.id}><button aria-pressed={focus === g.id} onClick={() => setFocus(focus === g.id ? null : g.id)}><i className="mp-swatch" style={{ background: g.color }} />{g.name}<b>{gbp(g.value)}</b></button></li>
