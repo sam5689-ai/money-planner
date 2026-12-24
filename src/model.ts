@@ -1,0 +1,567 @@
+// The Money Planner's data and arithmetic. Pure functions only: no fetch, no
+// React, no clock (callers pass `today`), so every figure can be checked on
+// its own. All money is whole pence; all dates are local "YYYY-MM-DD".
+
+export type Repeat = "once" | "weekly" | "fortnightly" | "fourweekly" | "monthly" | "quarterly" | "yearly";
+export type PayRepeat = "weekly" | "fortnightly" | "fourweekly" | "monthly";
+export type EntryKind = "spend" | "bill" | "goal" | "debt" | "income" | "adjust";
+
+/** One thing that moved the bank balance. `amount` is positive except for "adjust", which is signed. */
+export interface Entry {
+  id: string;
+  date: string;
+  kind: EntryKind;
+  name: string;
+  amount: number;
+  /** Budget, bill, goal or debt this belongs to. */
+  ref?: string;
+  /** For bills: the due date this payment settled, so undoing can put it back. */
+  due?: string;
+  /** For paydays: the pay period as it was before, so undoing can put it back. */
+  prev?: { start: string; next: string };
+}
+
+export interface Budget { id: string; name: string; limit: number; color: number;
+  /** The limit is for each week, Sunday to Saturday, rather than the whole period. */
+  weekly?: boolean }
+/** Money moved between budgets, for one pay period only. */
+export interface Shift { period: string; from: string; to: string; amount: number;
+  /** The week it was moved in, for budgets kept by the week. */
+  week?: string }
+export interface Bill {
+  id: string; name: string; amount: number; next: string; repeat: Repeat; day: number; done?: boolean;
+  note?: string;
+  /** The date is a placeholder nobody has confirmed. */
+  unsure?: boolean;
+}
+/** One regular source of money, when there's more than a single payday. */
+export type Income = Bill;
+export interface Goal { id: string; name: string; target: number; before: number; perPay: number }
+export interface Debt { id: string; name: string; original: number; before: number; apr: number; perPay: number;
+  note?: string;
+  /** Heading it's listed under, such as "Loans". */
+  group?: string;
+  /** Set when payments leave on a fixed day; otherwise the money is set aside straight away. */
+  next?: string; day?: number; unsure?: boolean }
+
+export interface PlannerState {
+  v: 1;
+  /** Balance before anything in the ledger; bank = opening + ledger. */
+  opening: number;
+  pay: { amount: number; next: string; start: string; every: PayRepeat; day: number };
+  budgets: Budget[];
+  shifts: Shift[];
+  bills: Bill[];
+  /** With any of these, budgets run by calendar month and `pay` just marks the months. */
+  incomes?: Income[];
+  /** Set up without knowing the bank balance yet. */
+  needsBank?: boolean;
+  goals: Goal[];
+  debts: Debt[];
+  ledger: Entry[];
+}
+
+export const MAX_BUDGETS = 8;
+
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+// ---------- dates ----------
+
+const DAY = 86_400_000;
+const toMs = (d: string) => Date.parse(d + "T00:00:00Z");
+const toIso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+export function localToday(now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+export const addDays = (d: string, n: number) => toIso(toMs(d) + n * DAY);
+export const diffDays = (from: string, to: string) => Math.round((toMs(to) - toMs(from)) / DAY);
+export const dayOf = (d: string) => Number(d.slice(8, 10));
+
+/** `day` is the intended day of the month, so 31 Jan → 28 Feb → 31 Mar rather than sticking at 28. */
+export function addMonths(d: string, n: number, day = dayOf(d)): string {
+  const y = Number(d.slice(0, 4));
+  const m = Number(d.slice(5, 7)) - 1 + n;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return toIso(Date.UTC(y, m, Math.min(day, last)));
+}
+
+/** The Sunday on or before a date. */
+export const weekStart = (d: string) => addDays(d, -new Date(toMs(d)).getUTCDay());
+
+export function step(d: string, every: Repeat, day: number, n = 1): string {
+  switch (every) {
+    case "weekly": return addDays(d, 7 * n);
+    case "fortnightly": return addDays(d, 14 * n);
+    case "fourweekly": return addDays(d, 28 * n);
+    case "monthly": return addMonths(d, n, day);
+    case "quarterly": return addMonths(d, 3 * n, day);
+    case "yearly": return addMonths(d, 12 * n, day);
+    case "once": return d;
+  }
+}
+
+const PAYS_PER_YEAR: Record<PayRepeat, number> = { weekly: 52, fortnightly: 26, fourweekly: 13, monthly: 12 };
+
+/** The nth payday from now: 1 is the next one. */
+export const nthPayday = (s: PlannerState, n: number) => step(s.pay.next, s.pay.every, s.pay.day, n - 1);
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export const shortDate = (d: string, today?: string) =>
+  `${dayOf(d)} ${MONTHS[Number(d.slice(5, 7)) - 1]}${today && d.slice(0, 4) !== today.slice(0, 4) && diffDays(today, d) > 180 ? " " + d.slice(0, 4) : ""}`;
+export const monthYear = (d: string) => `${MONTHS_LONG[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+export const monthShort = (d: string) => MONTHS[Number(d.slice(5, 7)) - 1];
+export const monthLong = (d: string) => MONTHS_LONG[Number(d.slice(5, 7)) - 1];
+export function relativeDay(d: string, today: string): string {
+  const n = diffDays(today, d);
+  return n === 0 ? "Today" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : shortDate(d, today);
+}
+
+/** How many times a month something comes round, on average. */
+export const MONTHLY_SHARE: Record<Repeat, number> = { weekly: 52 / 12, fortnightly: 26 / 12, fourweekly: 13 / 12, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, once: 0 };
+export const hasIncomes = (s: PlannerState) => Boolean(s.incomes?.length);
+
+/** With several incomes, moves the plan on to the current calendar month. Otherwise changes nothing. */
+export function rollMonth(s: PlannerState, today: string): PlannerState {
+  if (!s.incomes?.length) return s;
+  const start = today.slice(0, 7) + "-01";
+  const amount = Math.round(s.incomes.filter((i) => !i.done).reduce((n, i) => n + i.amount * MONTHLY_SHARE[i.repeat], 0));
+  if (s.pay.start === start && s.pay.amount === amount && s.pay.day === 1 && s.pay.every === "monthly") return s;
+  return { ...s, pay: { start, next: addMonths(start, 1), amount, every: "monthly", day: 1 } };
+}
+
+// ---------- money ----------
+
+export function gbp(pence: number): string {
+  const abs = Math.abs(Math.round(pence));
+  const text = (abs / 100).toLocaleString("en-GB", {
+    minimumFractionDigits: abs % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+  return `${pence < 0 && abs ? "−" : ""}£${text}`;
+}
+
+/** "£1,234.50" → 123450. Null for anything that isn't a plain amount. */
+export function toPence(text: string): number | null {
+  const clean = text.replace(/[£,\s]/g, "").replace("−", "-");
+  if (!/^-?(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(clean)) return null;
+  const n = Math.round(Number(clean) * 100);
+  return Math.abs(n) <= 1e11 ? n : null;
+}
+
+export const signed = (e: Entry) => (e.kind === "income" || e.kind === "adjust" ? e.amount : -e.amount);
+
+// ---------- everything the screens show ----------
+
+export interface Finish {
+  /** Paydays after this one's money is set aside; 0 means this pay period; null means never at this rate. */
+  paydays: number | null;
+  date: string | null;
+}
+export interface GoalView extends Goal { saved: number; left: number; pending: number; finish: Finish }
+export interface DebtView extends Debt { owed: number; pending: number; finish: Finish; interest: number }
+export interface BudgetView extends Budget { limitNow: number; spent: number; left: number;
+  /** This week's share, for budgets kept by the week. */
+  week: { start: string; end: string; limit: number; spent: number; left: number } | null }
+export interface DueBill { bill: Bill; date: string; kind?: "debt" | "income" }
+
+const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((n, x) => n + f(x), 0);
+
+export function goalFinish(s: PlannerState, left: number, pending: number, perPay: number): Finish {
+  const rest = left - pending;
+  if (left <= 0 || rest <= 0) return { paydays: 0, date: s.pay.next };
+  if (perPay <= 0) return { paydays: null, date: null };
+  const n = Math.ceil(rest / perPay);
+  return n > 2600 ? { paydays: null, date: null } : { paydays: n, date: nthPayday(s, n) };
+}
+
+/** Interest is added at each payday, then the payment comes off. An estimate: lenders differ on the details. */
+export function simulateDebt(owed: number, pending: number, apr: number, perPay: number, every: PayRepeat) {
+  const rate = apr / 100 / PAYS_PER_YEAR[every];
+  let left = Math.max(0, owed - pending);
+  let interest = 0;
+  const balances = [left];
+  while (left > 0 && balances.length <= 2600) {
+    const charge = Math.round(left * rate);
+    if (perPay <= charge) return { paydays: null, interest: null, balances };
+    interest += charge;
+    left = Math.max(0, left + charge - perPay);
+    balances.push(left);
+  }
+  return left > 0
+    ? { paydays: null, interest: null, balances }
+    : { paydays: balances.length - 1, interest, balances };
+}
+
+function occurrences(bill: Bill, before: string): string[] {
+  if (bill.done) return [];
+  const out: string[] = [];
+  let d = bill.next;
+  while (d < before && out.length < 60) {
+    out.push(d);
+    if (bill.repeat === "once") break;
+    d = step(d, bill.repeat, bill.day);
+  }
+  return out;
+}
+
+export function billsBetween(s: PlannerState, before: string): DueBill[] {
+  return s.bills
+    .flatMap((bill) => occurrences(bill, before).map((date) => ({ bill, date })))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.bill.name.localeCompare(b.bill.name));
+}
+
+/** Fixed-day debt payments, shaped like bills. */
+function debtBills(s: PlannerState, owed: (id: string) => number): Bill[] {
+  return s.debts.filter((x) => x.next && x.perPay > 0 && owed(x.id) > 0).map((x) => ({
+    id: x.id, name: x.name, amount: Math.min(x.perPay, owed(x.id)), next: x.next!, repeat: "monthly", day: x.day ?? dayOf(x.next!), unsure: x.unsure, note: x.note,
+  }));
+}
+const owedOf = (s: PlannerState, id: string) =>
+  Math.max(0, (s.debts.find((x) => x.id === id)?.before ?? 0) - sum(s.ledger.filter((e) => e.kind === "debt" && e.ref === id), (e) => e.amount));
+
+/** Everything with a date before `before`: bills, fixed debt payments and money in, in date order. */
+export function schedule(s: PlannerState, before: string): DueBill[] {
+  const list = (bills: Bill[], kind?: "debt" | "income") => bills.flatMap((bill) => occurrences(bill, before).map((date) => ({ bill, date, kind })));
+  return [...list(s.incomes ?? [], "income"), ...list(s.bills), ...list(debtBills(s, (id) => owedOf(s, id)), "debt")]
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * With money arriving on several dates, what's safe is the lowest the balance
+ * gets over the coming month, and the daily figure is the most that never
+ * takes any single day below zero. Money that's late isn't counted on.
+ */
+function lowPoint(bank: number, items: DueBill[], today: string, end: string) {
+  let balance = bank;
+  let low = Infinity, lowDate = today, rate = Infinity;
+  for (let d = today, n = 1; d < end; d = addDays(d, 1), n++) {
+    for (const i of items) {
+      if (i.kind === "income" ? i.date === d && d > today : i.date === d || (n === 1 && i.date < d)) {
+        balance += i.kind === "income" ? i.bill.amount : -i.bill.amount;
+      }
+    }
+    if (balance < low) { low = balance; lowDate = d; }
+    rate = Math.min(rate, balance / n);
+  }
+  return { low, lowDate, rate };
+}
+
+export function derive(raw: PlannerState, today: string) {
+  const s = rollMonth(raw, today);
+  const multi = hasIncomes(s);
+  const bank = s.opening + sum(s.ledger, signed);
+  const { start, next: periodEnd } = s.pay;
+  // One payday: look as far as that. Several incomes: look a month ahead.
+  const payday = multi ? addMonths(today, 1) : periodEnd;
+  const agenda = schedule(s, payday);
+  const period = s.ledger.filter((e) => e.date >= start);
+  const total = (kind: EntryKind, ref: string, from: Entry[]) =>
+    sum(from.filter((e) => e.kind === kind && e.ref === ref), (e) => e.amount);
+
+  const due = billsBetween(s, payday);
+  const later = billsBetween(s, multi ? addMonths(today, 2) : nthPayday(s, 2)).filter((b) => b.date >= payday);
+  const billsDue = sum(due, (b) => b.bill.amount);
+
+  const goals: GoalView[] = s.goals.map((g) => {
+    const saved = g.before + total("goal", g.id, s.ledger);
+    const left = Math.max(0, g.target - saved);
+    const pending = Math.min(left, Math.max(0, g.perPay - total("goal", g.id, period)));
+    return { ...g, saved, left, pending, finish: goalFinish(s, left, pending, g.perPay) };
+  });
+  const debts: DebtView[] = s.debts.map((x) => {
+    const owed = Math.max(0, x.before - total("debt", x.id, s.ledger));
+    const pending = x.next
+      ? x.next < periodEnd ? Math.min(owed, x.perPay) : 0
+      : Math.min(owed, Math.max(0, x.perPay - total("debt", x.id, period)));
+    const sim = simulateDebt(owed, pending, x.apr, x.perPay, s.pay.every);
+    const finish: Finish =
+      sim.paydays === null
+        ? { paydays: null, date: null }
+        : { paydays: sim.paydays, date: sim.paydays ? nthPayday(s, sim.paydays) : s.pay.next };
+    return { ...x, owed, pending, finish, interest: sim.interest ?? 0 };
+  });
+  const goalsDue = sum(goals, (g) => g.pending);
+  /** Not tied to a date, so it can be paid any time. */
+  const debtsNow = sum(debts.filter((x) => !x.next), (x) => x.pending);
+  const debtsDated = sum(agenda.filter((a) => a.kind === "debt"), (a) => a.bill.amount);
+  const debtsDue = debtsNow + debtsDated;
+  const incomeDue = sum(agenda.filter((a) => a.kind === "income" && a.date > today), (a) => a.bill.amount);
+  const incomeWaiting = agenda.filter((a) => a.kind === "income" && a.date <= today);
+
+  const spends = period.filter((e) => e.kind === "spend");
+  const shifts = s.shifts.filter((x) => x.period === start);
+  const budgets: BudgetView[] = s.budgets.map((b) => {
+    const moved = (list: Shift[]) => sum(list, (x) => (x.to === b.id ? x.amount : 0) - (x.from === b.id ? x.amount : 0));
+    // Periods hold different numbers of weeks, so a weekly limit is scaled by the days: 31 days is 4.43 weeks.
+    const whole = b.weekly ? Math.round((b.limit * diffDays(start, periodEnd)) / 7) : b.limit;
+    const limitNow = whole + moved(shifts);
+    const spent = total("spend", b.id, period);
+    if (!b.weekly) return { ...b, limitNow, spent, left: limitNow - spent, week: null };
+    const from = weekStart(today);
+    const limit = b.limit + moved(shifts.filter((x) => x.week === from));
+    const used = total("spend", b.id, s.ledger.filter((e) => e.date >= from));
+    return { ...b, limitNow, spent, left: limitNow - spent, week: { start: from, end: addDays(from, 6), limit, spent: used, left: limit - used } };
+  });
+  const known = new Set(s.budgets.map((b) => b.id));
+  const spent = sum(spends, (e) => e.amount);
+  const unbudgeted = sum(spends.filter((e) => !e.ref || !known.has(e.ref)), (e) => e.amount);
+  const budgetTotal = sum(budgets, (b) => b.limitNow);
+
+  const point = multi ? lowPoint(bank - goalsDue - debtsNow, agenda, today, payday) : null;
+  const safe = point ? point.low : bank - billsDue - goalsDue - debtsDue;
+  const daysLeft = Math.max(1, diffDays(today, payday));
+  const usedOf = budgetTotal > 0 ? budgetTotal : spent + Math.max(0, safe);
+
+  return {
+    today, bank, start, payday, daysLeft, multi, agenda, incomeDue, incomeWaiting, debtsNow, lowDate: point?.lowDate ?? null, due, later, billsDue, goals, debts, goalsDue, debtsDue,
+    spends, budgets, spent, unbudgeted, budgetTotal, safe,
+    perDay: Math.floor(Math.max(0, point ? point.rate : safe / daysLeft) / 100) * 100,
+    used: usedOf > 0 ? spent / usedOf : 0,
+    elapsed: Math.min(1, Math.max(0, diffDays(start, today) / Math.max(1, diffDays(start, periodEnd)))),
+    payIsDue: !multi && today >= payday,
+  };
+}
+export type Derived = ReturnType<typeof derive>;
+
+/** The budget furthest ahead of the calendar, if any is. */
+export function tightest(d: Derived): BudgetView | null {
+  const weekGone = (diffDays(weekStart(d.today), d.today) + 1) / 7;
+  const hot = d.budgets
+    .map((b) => ({ b, part: b.week ? b.week.spent / b.week.limit : b.spent / b.limitNow, gone: b.week ? weekGone : d.elapsed }))
+    .filter((x) => x.part > Math.max(0.5, x.gone + 0.1) && Number.isFinite(x.part))
+    .sort((x, y) => y.part - x.part);
+  return hot[0]?.b ?? null;
+}
+
+export interface BankPoint { date: string; balance: number; spent: number; bills: number; future: boolean }
+
+/** Closing balance per day: worked back from today's balance, then forward with known bills and pay. */
+export function bankSeries(s: PlannerState, from: string, to: string, today: string): BankPoint[] {
+  const bank = s.opening + sum(s.ledger, signed);
+  const out: BankPoint[] = [];
+  for (let d = from; d <= today; d = addDays(d, 1)) {
+    out.push({
+      date: d,
+      balance: bank - sum(s.ledger.filter((e) => e.date > d), signed),
+      spent: sum(s.ledger.filter((e) => e.date === d && e.kind === "spend"), (e) => e.amount),
+      bills: sum(s.ledger.filter((e) => e.date === d && e.kind === "bill"), (e) => e.amount),
+      future: false,
+    });
+  }
+  const all = schedule(s, addDays(to, 1));
+  const upcoming = all.filter((a) => a.kind !== "income");
+  const multi = hasIncomes(s);
+  // Anything already due, or due today, still has to leave the account.
+  let balance = bank - sum(upcoming.filter((b) => b.date <= today), (b) => b.bill.amount);
+  for (let d = addDays(today, 1); d <= to; d = addDays(d, 1)) {
+    const bills = sum(upcoming.filter((b) => b.date === d), (b) => b.bill.amount);
+    balance -= bills;
+    if (multi) balance += sum(all.filter((a) => a.kind === "income" && a.date === d), (a) => a.bill.amount);
+    else if (d === s.pay.next) balance += s.pay.amount;
+    out.push({ date: d, balance, spent: 0, bills, future: true });
+  }
+  return out;
+}
+
+export interface MonthRow { month: string; income: number; bills: number; debts: number; spending: number; kept: number }
+
+/** Newest first, up to a year, with empty months in between included. */
+export function monthRows(s: PlannerState, today: string): MonthRow[] {
+  const dates = s.ledger.filter((e) => e.kind !== "adjust").map((e) => e.date).sort();
+  if (!dates.length) return [];
+  const first = dates[0].slice(0, 7);
+  const rows: MonthRow[] = [];
+  for (let d = today.slice(0, 7) + "-01"; d.slice(0, 7) >= first && rows.length < 12; d = addMonths(d, -1)) {
+    const month = d.slice(0, 7);
+    const of = (k: EntryKind) => sum(s.ledger.filter((e) => e.kind === k && e.date.startsWith(month)), (e) => e.amount);
+    const row = { month, income: of("income"), bills: of("bill"), debts: of("debt"), spending: of("spend") };
+    rows.push({ ...row, kept: row.income - row.bills - row.debts - row.spending });
+  }
+  return rows;
+}
+
+// ---------- typing "coffee 4.50" ----------
+
+const HINTS: [RegExp, RegExp][] = [
+  [/coffee|lunch|dinner|breakfast|grocer|food|snack|takeaway|restaurant|tesco|sainsbury|asda|aldi|lidl|morrisons|waitrose|co-?op|greggs|pret|deliveroo|uber ?eats|just ?eat/i, /food|grocer|eat/i],
+  [/bus|train|tube|taxi|uber|bolt|fuel|petrol|diesel|parking|tfl|rail|oyster/i, /transport|travel|car|commut/i],
+  [/cinema|film|movie|pub|drinks?|bar|game|gig|concert|club|bowling/i, /fun|entertain|social|leisure/i],
+  [/gift|present|card|flowers/i, /gift|present/i],
+  [/shirt|shoes|trainers|jeans|jacket|dress|socks|primark|asos|zara|vinted/i, /cloth|shopping|fashion/i],
+  [/ikea|b&q|furniture|kitchen|cleaning|garden|bedding|homebase/i, /home|house/i],
+  [/pharmacy|boots|gym|doctor|dentist|prescription/i, /health|fitness|wellbeing/i],
+];
+
+export function guessBudget(s: PlannerState, name: string): string | undefined {
+  const known = new Set(s.budgets.map((b) => b.id));
+  const lower = name.toLowerCase();
+  const past = s.ledger.findLast((e) => e.kind === "spend" && e.ref && known.has(e.ref) && e.name.toLowerCase() === lower);
+  if (past) return past.ref;
+  const named = s.budgets.find((b) => lower.includes(b.name.toLowerCase()));
+  if (named) return named.id;
+  for (const [text, budget] of HINTS) {
+    if (new RegExp(`\\b(?:${text.source})`, "i").test(name)) {
+      const hit = s.budgets.find((b) => budget.test(b.name));
+      if (hit) return hit.id;
+    }
+  }
+}
+
+export function parseQuick(text: string): { name: string; amount: number; income: boolean } | null {
+  const t = text.trim();
+  const matches = [...t.matchAll(/(?<![\w.,-])(\+)?£?(\d[\d,]*(?:\.\d{1,2})?|\.\d{1,2})(?![\w.,]*\d)(?=\s|$)/g)];
+  const m = matches.at(-1);
+  if (!m) return null;
+  const amount = toPence(m[2]);
+  if (!amount || amount <= 0) return null;
+  const name = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim();
+  const income = Boolean(m[1]) || name.startsWith("+");
+  const label = name.replace(/^\+\s*/, "").slice(0, 80);
+  return { name: label ? label[0].toUpperCase() + label.slice(1) : income ? "Money in" : "Spending", amount, income };
+}
+
+// ---------- changes: each returns a new state ----------
+
+export const addEntry = (s: PlannerState, e: Omit<Entry, "id">): PlannerState => ({
+  ...s,
+  ledger: [...s.ledger, { ...e, id: uid() }],
+});
+
+export function payBill(s: PlannerState, billId: string, today: string): PlannerState {
+  const bill = s.bills.find((b) => b.id === billId);
+  if (!bill || bill.done) return s;
+  const paid = addEntry(s, { date: today, kind: "bill", name: bill.name, amount: bill.amount, ref: bill.id, due: bill.next });
+  return {
+    ...paid,
+    bills: s.bills.map((b) =>
+      b.id !== billId ? b : b.repeat === "once" ? { ...b, done: true } : { ...b, next: step(b.next, b.repeat, b.day) }
+    ),
+  };
+}
+
+const moveOn = <T extends Bill>(b: T): T => (b.repeat === "once" ? { ...b, done: true } : { ...b, next: step(b.next, b.repeat, b.day) });
+
+export function receiveIncome(s: PlannerState, id: string, amount: number, today: string): PlannerState {
+  const i = s.incomes?.find((x) => x.id === id);
+  if (!i || i.done) return s;
+  const got = addEntry(s, { date: today, kind: "income", name: i.name, amount, ref: id, due: i.next });
+  return { ...got, incomes: s.incomes!.map((x) => (x.id === id ? moveOn(x) : x)) };
+}
+
+/** Pays a fixed-day debt payment and moves it to next month. */
+export function payDebt(s: PlannerState, id: string, today: string): PlannerState {
+  const x = s.debts.find((o) => o.id === id);
+  const amount = x ? Math.min(x.perPay, owedOf(s, id)) : 0;
+  if (!x?.next || !amount) return s;
+  const paid = addEntry(s, { date: today, kind: "debt", name: x.name, amount, ref: id, due: x.next });
+  return { ...paid, debts: s.debts.map((o) => (o.id === id ? { ...o, next: step(x.next!, "monthly", x.day ?? dayOf(x.next!)) } : o)) };
+}
+
+export function getPaid(s: PlannerState, amount: number, today: string): PlannerState {
+  const { start, next, every, day } = s.pay;
+  // Paid early: the new period starts now. Recorded late: it started on the payday itself.
+  const date = today < next ? today : next;
+  const paid = addEntry(s, { date, kind: "income", name: "Payday", amount, prev: { start, next } });
+  return { ...paid, pay: { ...s.pay, start: date, next: step(next, every, day) } };
+}
+
+/** Removes an entry and puts back whatever it had moved on (a bill's due date, the pay period). */
+export function removeEntry(s: PlannerState, id: string): PlannerState {
+  const e = s.ledger.find((x) => x.id === id);
+  if (!e) return s;
+  const ledger = s.ledger.filter((x) => x.id !== id);
+  let { bills, pay, incomes, debts } = s;
+  const latest = !ledger.some((x) => x.kind === e.kind && x.ref === e.ref && (x.due ?? "") > (e.due ?? ""));
+  if (e.kind === "income" && e.due && latest) incomes = incomes?.map((i) => (i.id === e.ref ? { ...i, next: e.due!, done: false } : i));
+  if (e.kind === "debt" && e.due && latest) debts = debts.map((x) => (x.id === e.ref ? { ...x, next: e.due } : x));
+  if (e.kind === "bill" && e.due && !ledger.some((x) => x.kind === "bill" && x.ref === e.ref && (x.due ?? "") > e.due!)) {
+    bills = bills.map((b) => (b.id === e.ref ? { ...b, next: e.due!, done: false } : b));
+  }
+  if (e.prev && !ledger.some((x) => x.prev && x.prev.next > e.prev!.next)) {
+    pay = { ...pay, ...e.prev };
+  }
+  return { ...s, ledger, bills, pay, debts, ...(incomes && { incomes }) };
+}
+
+export function setBank(s: PlannerState, balance: number, today: string): PlannerState {
+  const change = balance - (s.opening + sum(s.ledger, signed));
+  // The first balance is where the plan starts, not a correction to it.
+  if (s.needsBank) {
+    const { needsBank: _, ...rest } = s;
+    return { ...rest, opening: s.opening + change };
+  }
+  return change ? addEntry(s, { date: today, kind: "adjust", name: "Balance corrected", amount: change }) : s;
+}
+
+export function setAside(s: PlannerState, kind: "goal" | "debt", items: { id: string; name: string; amount: number }[], today: string) {
+  return items
+    .filter((i) => i.amount > 0)
+    .reduce((acc, i) => addEntry(acc, { date: today, kind, name: i.name, amount: i.amount, ref: i.id }), s);
+}
+
+export function moveBudget(s: PlannerState, from: string, to: string, amount: number, today: string): PlannerState {
+  if (from === to || amount <= 0) return s;
+  // Old periods' moves no longer affect anything, so they aren't kept.
+  const current = s.shifts.filter((x) => x.period === s.pay.start);
+  return { ...s, shifts: [...current, { period: s.pay.start, from, to, amount, week: weekStart(today) }] };
+}
+
+/** Lowest colour slot not in use, so an existing budget never changes colour. */
+export function freeColor(budgets: Budget[]): number {
+  for (let i = 0; i < MAX_BUDGETS; i++) if (!budgets.some((b) => b.color === i)) return i;
+  return 0;
+}
+
+export function newPlan(input: { bank: number; pay: number; payday: string; every: PayRepeat; budgets: { name: string; limit: number }[] }): PlannerState {
+  const day = dayOf(input.payday);
+  return {
+    v: 1,
+    opening: input.bank,
+    pay: { amount: input.pay, next: input.payday, start: step(input.payday, input.every, day, -1), every: input.every, day },
+    budgets: input.budgets.slice(0, MAX_BUDGETS).map((b, color) => ({ id: uid(), ...b, color })),
+    shifts: [], bills: [], goals: [], debts: [], ledger: [],
+  };
+}
+
+// ---------- checking data from outside ----------
+
+type Obj = Record<string, unknown>;
+const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !Array.isArray(x);
+const int = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x);
+const pos = (x: unknown) => int(x) && (x as number) >= 0;
+const str = (x: unknown, max = 200) => typeof x === "string" && x.length <= max;
+const date = (x: unknown) =>
+  typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(toMs(x)) && toIso(toMs(x)) === x;
+const day = (x: unknown) => int(x) && (x as number) >= 1 && (x as number) <= 31;
+const list = (x: unknown, max: number, ok: (o: Obj) => boolean) =>
+  Array.isArray(x) && x.length <= max && x.every((o) => isObj(o) && ok(o));
+const named = (o: Obj) => str(o.id, 40) && str(o.name);
+const extra = (o: Obj) => (o.note === undefined || str(o.note, 300)) && (o.unsure === undefined || typeof o.unsure === "boolean");
+const PAY_REPEATS = ["weekly", "fortnightly", "fourweekly", "monthly"];
+const REPEATS = [...PAY_REPEATS, "once", "quarterly", "yearly"];
+const KINDS = ["spend", "bill", "goal", "debt", "income", "adjust"];
+
+const isBill = (o: Obj) => named(o) && pos(o.amount) && date(o.next) && day(o.day) && REPEATS.includes(o.repeat as string) && extra(o);
+
+export function isPlannerState(x: unknown): x is PlannerState {
+  return (
+    isObj(x) && x.v === 1 && int(x.opening) &&
+    isObj(x.pay) && pos(x.pay.amount) && date(x.pay.next) && date(x.pay.start) && day(x.pay.day) &&
+    PAY_REPEATS.includes(x.pay.every as string) &&
+    list(x.budgets, MAX_BUDGETS, (o) => named(o) && pos(o.limit) && pos(o.color) && (o.weekly === undefined || typeof o.weekly === "boolean")) &&
+    list(x.shifts, 5000, (o) => date(o.period) && str(o.from, 40) && str(o.to, 40) && pos(o.amount) && (o.week === undefined || date(o.week))) &&
+    list(x.bills, 500, isBill) && (x.incomes === undefined || list(x.incomes, 100, isBill)) &&
+    (x.needsBank === undefined || typeof x.needsBank === "boolean") &&
+    list(x.goals, 200, (o) => named(o) && pos(o.target) && int(o.before) && pos(o.perPay)) &&
+    list(x.debts, 200, (o) => named(o) && extra(o) && (o.group === undefined || str(o.group, 40)) &&
+      (o.next === undefined || date(o.next)) && (o.day === undefined || day(o.day)) && pos(o.original) && int(o.before) && pos(o.perPay) &&
+      typeof o.apr === "number" && o.apr >= 0 && o.apr <= 1000) &&
+    list(x.ledger, 50_000, (o) => named(o) && date(o.date) && KINDS.includes(o.kind as string) &&
+      (o.kind === "adjust" ? int(o.amount) : pos(o.amount)) &&
+      (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
+      (o.prev === undefined || (isObj(o.prev) && date(o.prev.start) && date(o.prev.next))))
+  );
+}

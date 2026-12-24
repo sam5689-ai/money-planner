@@ -1,1 +1,34 @@
-# money-planner
+# Money Planner
+
+A budgeting app that works out what's safe to spend each day after bills, savings goals and debt payments.
+
+- One payday, or several incomes on different dates
+- Weekly or monthly budgets; weekly ones scale to the length of the month
+- Bills, goals and debts, with dates to tick off as money moves
+- Reports, light and dark mode, phone and desktop
+
+## Working on it
+
+```sh
+npm install
+npm run dev        # build, then serve on http://localhost:8000
+npm run check      # types
+npm test           # the money sums
+npm run build && npm run test:app   # the whole app, in a browser
+```
+
+The browser test needs Chromium: run `npx playwright install chromium`, or set `CHROMIUM` to the path of one you have.
+
+## How it fits together
+
+| File | What it does |
+| --- | --- |
+| `src/model.ts` | All the sums and dates. No screen code. Money is in whole pence. |
+| `src/store.ts` | Saving, syncing between devices and undo |
+| `src/views.tsx` | The seven pages |
+| `src/forms.ts`, `src/ui.tsx`, `src/charts.tsx` | Forms, shared parts and charts |
+| `src/sample.ts` | The made-up example plan |
+
+`npm run build` writes three files to `site/`: `index.html`, `planner.css` and `app.js`. The app runs as a claude.ai artifact and keeps each person's plan in that artifact's private database. Updating this repository doesn't update the artifact by itself.
+
+No one's real figures belong in this repository.
