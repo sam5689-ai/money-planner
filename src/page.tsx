@@ -5,6 +5,7 @@ import { derive, hasAccounts, newPlan, upToDate, type PayRepeat } from "./model"
 import { defaultPayday } from "./sample";
 import { payFields, settingsForm } from "./forms";
 import { Receipts } from "./receipts";
+import { MonthChip } from "./month";
 import { closeSample, create, openSample, resolveConflict, toggleTheme, undo, useHash, usePlanner, useTheme, useToday, type Sync } from "./store";
 import { Fields, Icon, Sheet, readFields, type Field, type SheetSpec } from "./ui";
 import { Accounts, ShortBanner, Bills, Budgets, Debts, Goals, Overview, BankBanner, IncomeBanner, PaydayBanner, Reports, Spending, type ViewProps } from "./views";
@@ -49,6 +50,7 @@ function PlannerPage() {
   return (
     <div className="mp" data-theme={theme}>
       <a href="#overview" className="mp-home" aria-label="Money Planner">£</a>
+      <MonthChip s={plan} today={today} />
       <nav className="mp-nav" aria-label="Money Planner">
         
         <div className="mp-tabs">

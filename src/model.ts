@@ -441,6 +441,72 @@ export function derive(raw: PlannerState, today: string) {
 }
 export type Derived = ReturnType<typeof derive>;
 
+export interface MonthLine { name: string; date: string; amount: number; type: "in" | "bill" | "debt" | "sent";
+  /** Due before the plan has any record of it, so taken from how often it comes round. */
+  assumed?: boolean }
+
+/**
+ * The calendar month's money in against its bills, debt payments and transfers
+ * to separate accounts, whether or not they've happened yet. Everything counts
+ * in the month it was due. Everyday spending and goals are left out.
+ */
+export function monthBalance(raw: PlannerState, today: string) {
+  const s = upToDate(raw, today);
+  const start = today.slice(0, 7) + "-01";
+  const end = addMonths(start, 1);
+  const inMonth = (d: string) => d >= start && d < end;
+  const lines: MonthLine[] = [];
+  const dueOf = (e: Entry) => e.due ?? e.prev?.next ?? e.date;
+
+  for (const e of s.ledger) {
+    const date = dueOf(e);
+    if (!inMonth(date)) continue;
+    if (e.kind === "move") {
+      const change = signedHome(s, e);
+      if (change) lines.push({ name: e.name, date, amount: Math.abs(change), type: change > 0 ? "in" : "sent" });
+    } else if (!isAway(s, e.account) && (e.kind === "income" || e.kind === "bill" || e.kind === "debt")) {
+      lines.push({ name: e.name, date, amount: e.amount, type: e.kind === "income" ? "in" : e.kind });
+    }
+  }
+
+  /** Already typed in by hand, so not joined to the regular item it was for. Each entry answers for one date. */
+  const used = new Set<string>();
+  const typed = (date: string, amount: number, type: MonthLine["type"]) => {
+    const e = s.ledger.find((x) => !used.has(x.id) && !x.due && !x.prev && x.amount === amount && Math.abs(diffDays(x.date, date)) <= 4 &&
+      (type === "in" ? x.kind === "income" : type === "sent" ? x.kind === "move" : x.kind === "bill" || x.kind === "debt") && !isAway(s, x.account));
+    if (e) used.add(e.id);
+    return Boolean(e);
+  };
+  const plan = (b: Bill, type: MonthLine["type"], mine: (e: Entry) => boolean) => {
+    for (const date of occurrences(b, end)) if (date >= start) lines.push({ name: b.name, date, amount: b.amount, type });
+    if (b.done || b.repeat === "once") return;
+    const known = s.ledger.filter(mine).map(dueOf);
+    for (let n = 1, d = b.next; n < 60; n++) {
+      d = step(b.next, b.repeat, b.day, -n);
+      if (d < start) break;
+      if (d < end && !known.some((k) => k <= d) && !typed(d, b.amount, type)) lines.push({ name: b.name, date: d, amount: b.amount, type, assumed: true });
+    }
+  };
+  const ref = (kind: EntryKind, id: string) => (e: Entry) => e.kind === kind && e.ref === id;
+  const home = (x: { account?: string }) => !isAway(s, x.account);
+  if (hasIncomes(s)) for (const i of s.incomes!.filter(home)) plan(i, "in", ref("income", i.id));
+  else if (s.pay.amount && home(s.pay)) plan({ id: "pay", name: "Payday", amount: s.pay.amount, next: s.pay.next, repeat: s.pay.every, day: s.pay.day }, "in", (e) => e.kind === "income" && Boolean(e.prev));
+  for (const b of s.bills.filter(home)) plan(b, "bill", ref("bill", b.id));
+  for (const b of debtBills(s, (id) => owedOf(s, id)).filter(home)) plan(b, "debt", ref("debt", b.id));
+  for (const t of transfersOf(s)) if (isAway(s, t.account) !== isAway(s, t.to)) plan(t, isAway(s, t.account) ? "in" : "sent", ref("move", t.id));
+  // Debts with no fixed day: whatever of the month's payment hasn't been made yet.
+  for (const x of s.debts.filter((o) => !o.next && home(o))) {
+    const paid = sum(s.ledger.filter((e) => ref("debt", x.id)(e) && inMonth(dueOf(e))), (e) => e.amount);
+    const rest = Math.min(owedOf(s, x.id), Math.round(x.perPay * MONTHLY_SHARE[s.pay.every]) - paid);
+    if (rest > 0) lines.push({ name: x.name, date: addDays(end, -1), amount: rest, type: "debt" });
+  }
+
+  lines.sort((a, b) => a.date.localeCompare(b.date));
+  const total = (type: MonthLine["type"]) => sum(lines.filter((l) => l.type === type), (l) => l.amount);
+  const money = { in: total("in"), bill: total("bill"), debt: total("debt"), sent: total("sent") };
+  return { start, lines, ...money, left: money.in - money.bill - money.debt - money.sent };
+}
+
 /** The budget furthest ahead of the calendar, if any is. */
 export function tightest(d: Derived): BudgetView | null {
   const weekGone = (diffDays(weekStart(d.today), d.today) + 1) / 7;

@@ -10,6 +10,7 @@ A budgeting app that works out what's safe to spend each day after bills, saving
 - Bills, goals and debts, with dates to tick off as money moves
 - Receipts and bank screenshots read by Claude, checked by you before they're added
 - Spending by budget or by shop, for this period or since the start
+- What the month leaves over or falls short by, always at the top
 - Reports, light and dark mode, phone and desktop
 
 ## Working on it
@@ -32,6 +33,7 @@ The browser test needs Chromium: run `npx playwright install chromium`, or set `
 | `src/store.ts` | Saving, syncing between devices and undo |
 | `src/merge.ts` | Puts two people's changes to the shared plan together |
 | `src/scan.ts`, `src/receipts.tsx` | Asking Claude to read pictures, and the screen to check them |
+| `src/month.tsx` | The month's figure at the top, and how it adds up |
 | `src/views.tsx` | The eight pages |
 | `src/forms.ts`, `src/ui.tsx`, `src/charts.tsx` | Forms, shared parts and charts |
 | `src/sample.ts` | The made-up example plan |

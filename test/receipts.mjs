@@ -10,6 +10,7 @@ db.answers=[{value:{type:'receipt',items:[it('Corner Shop',2.75)]}}];await pick(
 let e=plan().ledger.at(-1);out('receipt added with its photo',e.amount===275&&e.ref==='f'&&e.photo==='photo1'&&db.asked[0].types[0]==='image/jpeg');
 await p.goto(U+'#spending');await p.getByRole('button',{name:'Receipt for Corner Shop'}).click();out('photo opens',await p.getByAltText('Receipt from Corner Shop').evaluate(async i=>{await i.decode();return i.naturalWidth===300}));
 await p.getByRole('button',{name:'Delete photo'}).click();await p.getByRole('button',{name:"can't be undone"}).click();await wait(1300);out('photo deleted, payment kept',db.photos.length===0&&!plan().ledger.at(-1).photo&&plan().ledger.length===2);
+const chip=p.locator('.mp-month');out('month at the top',/£3,000 left over/.test(await chip.getAttribute('aria-label')));await chip.click();out('and why',await p.getByText('leaves £3,000 over').count()===1);if(SHOT){await p.locator('.mp-month-sheet summary').first().click();await p.screenshot({path:SHOT+'-month.png'})}await p.getByRole('button',{name:'Close'}).click();
 // a list, a long picture, a failure
 db.answers=[{value:{type:'list',items:[it('Coffee',4.5),it('Lamp',30,{budget:'Home',date:day(-4)}),it('Museum',null),it('Hotel',80,{currency:'EUR'})]}},{code:'upstream_error'}];
 await pick(await pic(),await pic(5000));await p.getByText("couldn't be read").waitFor();out('long picture cut up',db.asked[2].n===4);
