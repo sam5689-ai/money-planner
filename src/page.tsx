@@ -48,7 +48,7 @@ function PlannerPage() {
       </div>
     );
   }
-  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared, scan: setScan, ask: () => setAsking(true) };
+  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared, scan: setScan, ask: () => setAsking(true), sample: snap.sample };
   return (
     <div className="mp" data-theme={theme}>
       <a href="#overview" className="mp-home" aria-label="Money Planner">£</a>

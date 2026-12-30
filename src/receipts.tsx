@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { accountFor, gbp, hasAccounts, isAway, shortDate, toPence, type Entry, type PlannerState } from "./model";
-import { addFound, flagRepeats, getPhotos, getScanner, prepare, question, readAnswer, type Approved, type Found, type Scanner } from "./scan";
+import { accountFor, bought, gbp, GROUPS, regroup, hasAccounts, isAway, shortDate, toPence, type Entry, type Line, type PlannerState } from "./model";
+import { addFound, flagRepeats, getPhotos, getScanner, linesTotal, prepare, readKept, question, readAnswer, type Approved, type Found, type Scanner } from "./scan";
 import { say, update } from "./store";
-import { Icon } from "./ui";
+import { Card, Empty, Icon } from "./ui";
 
 const TYPES = "image/jpeg,image/png,image/webp";
 const MOST = 20;
@@ -174,6 +174,7 @@ export function Receipts({ s, today, sample, files, onClose }: { s: PlannerState
                     {!away && <select value={f.ref ?? ""} aria-label={`Budget for ${f.name}`} onChange={(e) => edit(x.id, f.id, { ref: e.target.value || undefined })}>
                       <option value="">No budget</option>{s.budgets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
                     {f.note && <small>{f.note}</small>}
+                    {f.lines && f.lines.length > 0 && <Items lines={f.lines} total={f.foreign ? null : f.amount} foreign={f.foreign} />}
                   </fieldset>
                 ))}
               </div>
@@ -201,7 +202,92 @@ function Pounds({ value, label, bad, onChange }: { value: number | null; label: 
     onChange={(e) => { setText(e.target.value); const p = toPence(e.target.value); onChange(p && p > 0 ? p : null); }} /></span>;
 }
 
-/** The kept photo of a receipt. */
+function Items({ lines, total, foreign, open }: { lines: Line[]; total: number | null; foreign?: boolean; open?: boolean }) {
+  const sum = linesTotal(lines);
+  const price = (p: number) => (foreign ? (p / 100).toFixed(2) : gbp(p));
+  return (
+    <details className="mp-items" open={open}>
+      <summary>{lines.length} {lines.length === 1 ? "item" : "items"}{total !== null && Math.abs(sum - total) > Math.max(5, total * 0.02) && `, adding up to ${gbp(sum)}: a voucher, or something misread`}</summary>
+      <ul>{lines.map((l, i) => <li key={i}><span>{l.n}{l.q && l.q > 1 ? ` × ${l.q}` : ""}<small>{GROUPS[l.k] ?? GROUPS.other}</small></span><b>{price(l.a)}</b></li>)}</ul>
+    </details>
+  );
+}
+
+/** What the receipts say was bought, by group and then by thing. */
+export function WhatYouBuy({ s, today, entries, period, sample }: { s: PlannerState; today: string; entries: Entry[]; period: string; sample: boolean }) {
+  const [group, setGroup] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const { groups, total, receipts } = bought(entries);
+  const spent = entries.reduce((n, e) => n + (e.kind === "spend" ? e.amount : 0), 0);
+  const at = groups.find((g) => g.id === group);
+  const old = sample ? [] : s.ledger.filter((e) => e.photo && !e.lines);
+  return (
+    <Card icon="budgets" title="What you buy" className="w12" aside={<span className="mp-soft">{period}</span>}>
+      {old.length > 0 && <OldReceipts s={s} today={today} old={old} />}
+      {groups.length ? <div className="mp-buys">
+        <div><ul className="mp-groups">{groups.map((g) => (
+          <li key={g.id}><button aria-pressed={(at ?? groups[0]).id === g.id} onClick={() => { setGroup(g.id); setMore(false); }}>
+            <span>{g.name}<b>{gbp(g.total)}</b></span><i style={{ width: `${Math.max(2, (g.total / groups[0].total) * 100)}%` }} /></button></li>))}</ul>
+          <p className="mp-note">From {receipts} {receipts === 1 ? "receipt" : "receipts"}: {gbp(total)} of the {gbp(spent)} you spent</p></div>
+        <Things group={at ?? groups[0]} more={more} onMore={() => setMore(true)} />
+      </div> : <Empty>Scan a shopping receipt and you&apos;ll see here what the money goes on, like meat, snacks or toiletries.</Empty>}
+    </Card>
+  );
+}
+
+function Things({ group, more, onMore }: { group: ReturnType<typeof bought>["groups"][number]; more: boolean; onMore: () => void }) {
+  const shown = more ? group.items : group.items.slice(0, 10);
+  return (
+    <div><h3>{group.name}</h3>
+      <ul className="mp-things">{shown.map((x) => {
+        const change = x.first && x.last && x.last !== x.first ? x.last - x.first : 0;
+        return <li key={x.name}><span>{x.name}<small>{x.times === 1 ? "Once" : `${x.times} times`}{change !== 0 && <>, <em className={change > 0 ? "up" : undefined}>{gbp(x.first!)} → {gbp(x.last!)} each</em></>}</small></span>
+          <select value={group.id} aria-label={`Group for ${x.name}`} onChange={(e) => { const k = e.target.value; update((s) => regroup(s, x.name, k), `${x.name} moved to ${GROUPS[k]}`); }}>
+            {Object.entries(GROUPS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          <b>{gbp(x.total)}</b></li>;
+      })}</ul>
+      {group.items.length > shown.length && <button className="mp-link" onClick={onMore}>Show all {group.items.length}</button>}
+    </div>
+  );
+}
+
+/** Receipts scanned before items were kept: their photos can be read again. */
+function OldReceipts({ s, today, old }: { s: PlannerState; today: string; old: Entry[] }) {
+  const [able, setAble] = useState(false);
+  const [left, setLeft] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const stop = useRef<AbortController | null>(null);
+  const plan = useRef(s);
+  plan.current = s;
+  useEffect(() => { void getScanner().then((x) => setAble(Boolean(x))); return () => stop.current?.abort(); }, []);
+  if (!able) return null;
+  async function go() {
+    const { signal } = (stop.current = new AbortController());
+    setError("");
+    let missed = 0;
+    for (const [i, e] of old.entries()) {
+      setLeft(old.length - i);
+      try {
+        const lines = await readKept(e.photo!, plan.current, today, signal);
+        if (signal.aborted) break;
+        update((p) => ({ ...p, ledger: p.ledger.map((x) => (x.id === e.id ? { ...x, lines } : x)) }));
+      } catch (x) {
+        if (signal.aborted) break;
+        const code = (x as { code?: string })?.code ?? "";
+        if (STOP.includes(code)) { setError(WHY[code] ?? "Claude isn't available here."); break; }
+        missed++;
+      }
+    }
+    if (missed && !signal.aborted) setError(`${missed} couldn't be read. You can try again.`);
+    setLeft(null);
+  }
+  return (
+    <div className="mp-old"><p>{left ? `Claude is reading your receipts, ${left} to go…` : `${old.length === 1 ? "1 receipt was" : `${old.length} receipts were`} scanned before the app kept items.`}{error && <span className="mp-error"> {error}</span>}</p>
+      {left ? <button className="mp-btn mp-btn-soft" onClick={() => { stop.current?.abort(); setLeft(null); }}>Stop</button> : <button className="mp-btn mp-btn-soft" onClick={() => void go()}>Read {old.length === 1 ? "its" : "their"} items</button>}</div>
+  );
+}
+
+/** The kept photo of a receipt, and what was on it. */
 export function PhotoView({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null);
   const [gone, setGone] = useState(false);
@@ -219,8 +305,9 @@ export function PhotoView({ entry, onClose }: { entry: Entry; onClose: () => voi
   return (
     <dialog ref={box} className="mp-sheet mp-photo" aria-label={`Receipt for ${entry.name}`} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div><h2>{entry.name}, {gbp(entry.amount)}</h2><p className="mp-sub">{shortDate(entry.date)}</p>
-        {gone ? <p className="mp-empty">This photo isn&apos;t there any more.</p> : <img src={`/_blob/${entry.photo}`} alt={`Receipt from ${entry.name}`} onError={() => setGone(true)} />}
-        <div className="mp-sheet-foot"><button className="mp-btn mp-btn-quiet" onClick={() => void remove()}>{sure ? "Press again, this can't be undone" : "Delete photo"}</button><span /><button className="mp-btn" onClick={onClose}>Close</button></div></div>
+        {!entry.photo ? null : gone ? <p className="mp-empty">This photo isn&apos;t there any more.</p> : <img src={`/_blob/${entry.photo}`} alt={`Receipt from ${entry.name}`} onError={() => setGone(true)} />}
+        {entry.lines && entry.lines.length > 0 && <Items lines={entry.lines} total={entry.amount} open={!entry.photo} />}
+        <div className="mp-sheet-foot">{entry.photo && <button className="mp-btn mp-btn-quiet" onClick={() => void remove()}>{sure ? "Press again, this can't be undone" : "Delete photo"}</button>}<span /><button className="mp-btn" onClick={onClose}>Close</button></div></div>
     </dialog>
   );
 }

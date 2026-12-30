@@ -8,12 +8,12 @@ import {
 import { Donut, LineChart, Ring, Water, type Point, type Slice } from "./charts";
 import { accountForm, assignForm, findTransfer, regularForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
 import { AskButton } from "./chat";
-import { PhotoView, ScanButton } from "./receipts";
+import { PhotoView, ScanButton, WhatYouBuy } from "./receipts";
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
 export interface PartProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void; shared?: boolean }
-export interface ViewProps extends PartProps { scan: (files: File[]) => void; ask: () => void }
+export interface ViewProps extends PartProps { scan: (files: File[]) => void; ask: () => void; sample: boolean }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const add = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -303,7 +303,7 @@ export function PaydayBanner({ s, d, open }: ViewProps) {
 /** On a phone the shops sit below their payments, so bring those into view. */
 const showLine = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
-export function Spending({ s, d, scan }: ViewProps) {
+export function Spending({ s, d, scan, sample }: ViewProps) {
   const [photo, setPhoto] = useState<Entry | null>(null);
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<string | null>(null);
@@ -353,7 +353,7 @@ export function Spending({ s, d, scan }: ViewProps) {
             <li key={e.id}>
               <input type="date" value={e.date} max={d.today} aria-label={`Date for ${e.name}`} disabled={e.kind !== "spend"}
                 onChange={(ev) => { const v = ev.target.value; if (v && v <= d.today && v >= "2000-01-01") update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, date: v } : o)) })); }} />
-              <div className="mp-what"><b>{e.name}</b>{e.photo && <button className="mp-link" aria-label={`Receipt for ${e.name}`} onClick={() => setPhoto(e)}><Icon name="spending" size={14} />Receipt</button>}{hasAccounts(s) && e.account && (e.kind === "spend" && accountName(s, e.account) ? (
+              <div className="mp-what"><b>{e.name}</b>{(e.photo || e.lines?.length) && <button className="mp-link" aria-label={`Receipt for ${e.name}`} onClick={() => setPhoto(e)}><Icon name="spending" size={14} />Receipt</button>}{hasAccounts(s) && e.account && (e.kind === "spend" && accountName(s, e.account) ? (
                 <select value={e.account} aria-label={`Account for ${e.name}`} onChange={(ev) => { const account = ev.target.value; update((x) => ({ ...x, ledger: x.ledger.map((o) => (o.id === e.id ? { ...o, account } : o)) })); }}>
                   {s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
               ) : e.kind !== "move" && <small>{accountName(s, e.account) ?? "Removed account"}</small>)}</div>
@@ -385,6 +385,7 @@ export function Spending({ s, d, scan }: ViewProps) {
           <p className="mp-note">Press a name to see its payments</p>
         </div> : <Empty>Nothing to split up yet.</Empty>}
       </Card>
+      <WhatYouBuy s={s} today={d.today} sample={sample} entries={source.filter((e) => !isAway(s, e.account))} period={all ? "Everything so far" : d.multi ? "This month" : "This pay period"} />
     </div>
   </>;
 }

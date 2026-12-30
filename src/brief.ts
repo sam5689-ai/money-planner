@@ -1,4 +1,4 @@
-import { byShop, derive, everydayMonth, gbp, hasAccounts, isAway, accountName, accountFor, lookAhead, monthBalance, monthRows, monthYear, transfersOf, upToDate, type Entry, type PlannerState } from "./model";
+import { addMonths, bought, byShop, derive, everydayMonth, gbp, hasAccounts, isAway, accountName, accountFor, lookAhead, monthBalance, monthRows, monthYear, transfersOf, upToDate, type Entry, type PlannerState } from "./model";
 
 const MOST_ENTRIES = 400;
 const lines = (title: string, rows: string[]) => (rows.length ? `\n## ${title}\n${rows.join("\n")}\n` : "");
@@ -36,6 +36,13 @@ ${lines("Months ahead (main accounts, worked out by the app; the first month is 
 }${lines("Savings goals", d.goals.map((g) => `${tidy(g.name)}: ${gbp(g.saved)} of ${gbp(g.target)}, ${gbp(g.perPay)} each ${d.multi ? "month" : "payday"}, ${g.finish.date ? `reached ${g.finish.date}` : "not reached at this rate"}`))
 }${lines("Debts", d.debts.map((x) => `${tidy(x.name)}: ${gbp(x.owed)} owed, ${gbp(x.perPay)} each ${x.next || d.multi ? "month" : "payday"}, ${x.apr}% interest, ${x.finish.date ? `cleared about ${x.finish.date}` : "not cleared at this rate"}${from(x)}`))
 }${lines("Biggest shops, last 12 months", byShop(year).slice(0, 25).map((x) => `${tidy(x.name)}: ${gbp(x.total)}, ${x.visits} payment${x.visits === 1 ? "" : "s"}`))
+}${lines("What was bought, by month (only from scanned receipts, so less than all spending)", [0, 1, 2, 3, 4, 5].flatMap((n) => {
+    const month = addMonths(`${today.slice(0, 7)}-01`, -n).slice(0, 7);
+    const b = bought(year.filter((e) => e.date.startsWith(month)));
+    return b.total ? [`${monthYear(`${month}-01`)}, ${b.receipts} receipts, ${gbp(b.total)}: ${b.groups.map((g) => `${g.name} ${gbp(g.total)}`).join(", ")}`] : [];
+  }))
+}${lines("Things that cost the most, last 12 months, from receipts", bought(year).groups.flatMap((g) => g.items.map((x) => ({ ...x, group: g.name }))).sort((a, b) => b.total - a.total).slice(0, 80)
+    .map((x) => `${tidy(x.name)} (${x.group}): ${gbp(x.total)}, bought ${x.times} times${x.first && x.last && x.first !== x.last ? `, price each went from ${gbp(x.first)} to ${gbp(x.last)}` : ""}`))
 }${lines(`Payments, newest first${s.ledger.length > recent.length ? `, latest ${recent.length} of ${s.ledger.length}` : ""}`, recent.map((e) => `${e.date} ${tidy(e.name)} ${gbp(e.amount)} (${what(e)}${from(e)})`))}`;
 }
 

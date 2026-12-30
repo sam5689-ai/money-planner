@@ -7,6 +7,16 @@ export type PayRepeat = "weekly" | "fortnightly" | "fourweekly" | "monthly";
 export type EntryKind = "spend" | "bill" | "goal" | "debt" | "income" | "adjust" | "move";
 
 /** One thing that moved the bank balance. `amount` is positive except for "adjust", which is signed. */
+/** One thing on a receipt. Short names, as a year of shopping holds thousands of them. */
+export interface Line { /** name */ n: string; /** paid for it, in pence */ a: number; /** group, from GROUPS */ k: string;
+  /** How many, for things sold singly. Left out for loose or weighed food, whose price varies. */
+  q?: number }
+export const GROUPS: Record<string, string> = {
+  veg: "Fruit and veg", meat: "Meat and fish", dairy: "Dairy and eggs", bread: "Bread and bakery", cupboard: "Cupboard food", frozen: "Frozen food", ready: "Ready meals",
+  snack: "Snacks and sweets", drink: "Drinks", alcohol: "Alcohol", baby: "Baby", wash: "Toiletries", clean: "Cleaning and household", home: "Home and garden", clothes: "Clothes",
+  toys: "Toys and gifts", pets: "Pets", health: "Health", out: "Eating out", travel: "Travel and fuel", other: "Other",
+};
+
 export interface Entry {
   id: string;
   date: string;
@@ -23,6 +33,8 @@ export interface Entry {
   account?: string;
   /** For money moved between accounts: where it went. */
   to?: string;
+  /** What the receipt listed. Empty when it was looked at and nothing could be read. */
+  lines?: Line[];
   /** The kept photo of its receipt. */
   photo?: string;
   /** Added by itself on its due date, so removing it means it never came. */
@@ -689,6 +701,50 @@ export function byShop(entries: Entry[]): Shop[] {
   return [...shops.values()].sort((a, b) => b.total - a.total);
 }
 
+export interface Bought { name: string; total: number; times: number; /** Price for one, when it was first and last bought singly. */ first?: number; last?: number }
+export interface Group { id: string; name: string; total: number; items: Bought[] }
+
+/** Everything on the receipts, by group and then by thing, biggest first. */
+export function bought(entries: Entry[]): { groups: Group[]; total: number; receipts: number } {
+  const groups = new Map<string, Map<string, Bought>>();
+  let total = 0, receipts = 0;
+  for (const e of [...entries].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (e.kind !== "spend" || !e.lines?.length) continue;
+    receipts++;
+    for (const l of e.lines) {
+      const k = l.k in GROUPS ? l.k : "other";
+      const items = groups.get(k) ?? new Map<string, Bought>();
+      groups.set(k, items);
+      const id = l.n.toLowerCase();
+      const was = items.get(id);
+      const each = l.q ? Math.round(l.a / l.q) : undefined;
+      items.set(id, { name: was?.name ?? l.n, total: (was?.total ?? 0) + l.a, times: (was?.times ?? 0) + (l.q ?? 1), first: was?.first ?? each, last: each ?? was?.last });
+      total += l.a;
+    }
+  }
+  const by = (a: { total: number }, b: { total: number }) => b.total - a.total;
+  return { total, receipts, groups: [...groups].map(([id, items]) => {
+    const all = [...items.values()].sort(by);
+    return { id, name: GROUPS[id], total: sum(all, (x) => x.total), items: all };
+  }).sort(by) };
+}
+
+/** Moves a thing to another group, on every receipt it's on. */
+export const regroup = (s: PlannerState, name: string, k: string): PlannerState => {
+  const same = (l: Line) => l.n.toLowerCase() === name.toLowerCase();
+  return { ...s, ledger: s.ledger.map((e) => (e.lines?.some(same) ? { ...e, lines: e.lines.map((l) => (same(l) ? { ...l, k } : l)) } : e)) };
+};
+
+/** Names used before and their latest group, most bought first, so the same thing keeps one name. */
+export function knownItems(s: PlannerState): { name: string; k: string }[] {
+  const seen = new Map<string, { name: string; k: string; n: number }>();
+  for (const e of s.ledger) for (const l of e.lines ?? []) {
+    const id = l.n.toLowerCase();
+    seen.set(id, { name: seen.get(id)?.name ?? l.n, k: l.k, n: (seen.get(id)?.n ?? 0) + 1 });
+  }
+  return [...seen.values()].sort((a, b) => b.n - a.n);
+}
+
 export function parseQuick(text: string): { name: string; amount: number; income: boolean } | null {
   const t = text.trim();
   const matches = [...t.matchAll(/(?<![\w.,-])(\+)?£?(\d[\d,]*(?:\.\d{1,2})?|\.\d{1,2})(?![\w.,]*\d)(?=\s|$)/g)];
@@ -886,7 +942,7 @@ export function isPlannerState(x: unknown): x is PlannerState {
       typeof o.apr === "number" && o.apr >= 0 && o.apr <= 1000) &&
     list(x.ledger, 50_000, (o) => named(o) && date(o.date) && KINDS.includes(o.kind as string) &&
       (o.kind === "adjust" ? int(o.amount) : pos(o.amount)) &&
-      flag(o.auto) && place(o.account) && place(o.to) && (o.photo === undefined || (typeof o.photo === "string" && /^[\w-]{1,64}$/.test(o.photo))) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
+      flag(o.auto) && place(o.account) && place(o.to) && (o.lines === undefined || list(o.lines, 300, (l) => str(l.n, 80) && pos(l.a) && str(l.k, 12) && (l.q === undefined || pos(l.q)))) && (o.photo === undefined || (typeof o.photo === "string" && /^[\w-]{1,64}$/.test(o.photo))) && (o.ref === undefined || str(o.ref, 40)) && (o.due === undefined || date(o.due)) &&
       (o.prev === undefined || (isObj(o.prev) && date(o.prev.start) && date(o.prev.next))))
   );
 }

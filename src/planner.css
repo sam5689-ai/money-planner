@@ -324,6 +324,15 @@ body { margin: 0; }
 .mp-found > [type=date] { grid-column: 2; } .mp-found > select { grid-column: 3 / 5; }
 .mp-found small { grid-column: 2 / -1; color: var(--ink-2); }
 .mp-found [type=checkbox], .mp-counted input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--c1); }
+.mp-items { grid-column: 2 / -1; font-size: 14px; } .mp-items summary { cursor: pointer; min-height: 32px; display: list-item; padding-top: 6px; }
+.mp-items li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--rule); } .mp-items small, .mp-things small { display: block; color: var(--ink-2); }
+.mp-buys { display: grid; grid-template-columns: 1fr 1.4fr; gap: 28px; } .mp-buys h3 { font-size: 16px; margin-bottom: 6px !important; }
+.mp .mp-groups button { width: 100%; padding: 8px 10px; border-radius: 12px; text-align: left; } .mp .mp-groups button[aria-pressed="true"], .mp .mp-groups button:hover { background: var(--soft); }
+.mp-groups span { display: flex; justify-content: space-between; gap: 10px; } .mp-groups i { display: block; height: 6px; margin-top: 6px; border-radius: 6px; background: var(--c1); }
+.mp-things li { display: grid; grid-template-columns: 1fr 170px 76px; gap: 12px; align-items: center; padding: 7px 0; border-top: 1px solid var(--rule); } .mp-things b { text-align: right; }
+.mp .mp-things select { min-height: 38px; padding: 0 8px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--ink-2); font-size: 14px; }
+.mp-things em { font-style: normal; } .mp-things em.up { color: var(--bad); font-weight: 600; }
+.mp-old { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px; border-radius: 14px; background: var(--soft); }
 .mp-pounds { display: flex; align-items: center; gap: 4px; } .mp-pounds input { text-align: right; font-weight: 650; }
 .mp-pounds.bad input { border-color: var(--bad) !important; }
 .mp-counted { display: flex; gap: 12px; padding: 12px; border-radius: 14px; background: var(--soft); cursor: pointer; }
@@ -397,6 +406,7 @@ body { margin: 0; }
   .mp-shots > li { grid-template-columns: 1fr; } .mp-thumb img { width: 100%; height: 90px; }
   .mp-found { grid-template-columns: 24px 1fr 1fr 96px; }
   .mp-found > [type=date], .mp-found > select { grid-column: 2 / -1; }
+  .mp-buys { grid-template-columns: 1fr; } .mp-things li { grid-template-columns: 1fr auto; gap: 2px 12px; } .mp-things li select { grid-area: 2 / 1 / 3 / 3; justify-self: start; margin-left: -8px; }
   .mp-setup { padding: 28px 16px; gap: 28px; align-items: start; }
   .mp-setup form { padding: 20px 16px; }
   .mp-pairs.three { grid-template-columns: 1fr 1fr; }
