@@ -7,12 +7,13 @@ import {
 } from "./model";
 import { Donut, LineChart, Ring, Water, type Point, type Slice } from "./charts";
 import { accountForm, assignForm, findTransfer, regularForm, transferForm, unplaced, billForm, budgetForm, debtForm, goalForm, incomeForm } from "./forms";
+import { AskButton } from "./chat";
 import { PhotoView, ScanButton } from "./receipts";
 import { update } from "./store";
 import { Bar, Card, Dots, Empty, Icon, Pill, Stepper, colorVar, type SheetSpec } from "./ui";
 
 export interface PartProps { s: PlannerState; d: Derived; open: (spec: SheetSpec | null) => void; shared?: boolean }
-export interface ViewProps extends PartProps { scan: (files: File[]) => void }
+export interface ViewProps extends PartProps { scan: (files: File[]) => void; ask: () => void }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const add = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -38,7 +39,7 @@ const words = (d: Derived) => (d.multi ? { one: "month", many: "months" } : { on
 
 // ---------- Overview ----------
 
-function QuickAdd({ s, d, scan }: ViewProps) {
+function QuickAdd({ s, d, scan, ask }: ViewProps) {
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -66,7 +67,7 @@ function QuickAdd({ s, d, scan }: ViewProps) {
       <small id="quick-note" className={error ? "mp-error" : undefined}>
         {error ? "Type a name and an amount, like coffee 4.50" : "Start with + for money coming in"}
       </small>
-      <ScanButton onPick={scan} />
+      <div className="mp-helpers"><AskButton onPress={ask} /><ScanButton onPick={scan} /></div>
       {hasAccounts(s) && <label className="mp-from">Account <select aria-label="Account" value={account} onChange={(e) => setChosen(e.target.value)}>{s.accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
     </form>
   );

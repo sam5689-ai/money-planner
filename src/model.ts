@@ -547,6 +547,77 @@ export function bankSeries(s: PlannerState, from: string, to: string, today: str
   return out;
 }
 
+export interface MonthAhead { month: string; in: number; bills: number; debts: number; sent: number; goals: number; everyday: number;
+  /** In the bank at the end of the month, and the least it holds on any day before that. */
+  end: number; low: number; lowDate: string }
+
+/** A usual month's everyday spending: the budgets, or without any, the average of the last full months. */
+export function everydayMonth(s: PlannerState, today: string): { amount: number; from: "budgets" | "average" } {
+  const weekly = sum(s.budgets.filter((b) => b.weekly), (b) => (b.limit * 52) / 12);
+  const planned = Math.round(weekly + sum(s.budgets.filter((b) => !b.weekly), (b) => b.limit * MONTHLY_SHARE[s.pay.every]));
+  if (planned) return { amount: planned, from: "budgets" };
+  const full = monthRows(s, today).slice(1, 4);
+  return { amount: full.length ? Math.round(sum(full, (r) => r.spending) / full.length) : 0, from: "average" };
+}
+
+/**
+ * Walks the main accounts forward a day at a time, from today's balance.
+ * Overdue bills come off today; late income isn't counted on. Debt payments
+ * and saving stop once they're done. Interest and price rises are left out.
+ */
+export function lookAhead(raw: PlannerState, today: string, months = 12): MonthAhead[] {
+  const s = upToDate(raw, today);
+  const d = derive(s, today);
+  const until = addMonths(today.slice(0, 7) + "-01", months);
+  const items = new Map<string, DueBill[]>();
+  const put = (i: DueBill) => {
+    if (comesIn(i) && i.date <= today) return;
+    const date = i.date < today ? today : i.date;
+    items.set(date, [...(items.get(date) ?? []), i]);
+  };
+  schedule(s, until).forEach(put);
+  if (!hasIncomes(s) && !isAway(s, s.pay.account)) {
+    const bill: Bill = { id: "pay", name: "Payday", amount: s.pay.amount, next: s.pay.next, repeat: s.pay.every, day: s.pay.day };
+    for (const date of occurrences(bill, until)) put({ bill, date, kind: "income" });
+  }
+  const owed = new Map(d.debts.map((x) => [x.id, x.owed]));
+  const toSave = new Map(d.goals.map((g) => [g.id, g.left]));
+  const take = (left: Map<string, number>, id: string, amount: number) => {
+    const n = Math.min(left.get(id) ?? 0, Math.max(0, amount));
+    left.set(id, (left.get(id) ?? 0) - n);
+    return n;
+  };
+  const everyday = everydayMonth(s, today).amount;
+  const rows: MonthAhead[] = [];
+  // Set aside as each payday lands. With several incomes, at the start of each month.
+  const single = !hasIncomes(s);
+  const paydays = new Set(single ? occurrences({ id: "pay", name: "", amount: 0, next: s.pay.next, repeat: s.pay.every, day: s.pay.day }, until) : []);
+  let bank = d.bank;
+  for (let day = today; day < until; day = addDays(day, 1)) {
+    const month = day.slice(0, 7);
+    if (rows.at(-1)?.month !== month) {
+      const r: MonthAhead = { month, in: 0, bills: 0, debts: 0, sent: 0, goals: 0, everyday: 0, end: 0, low: Infinity, lowDate: day };
+      rows.push(r);
+    }
+    const r = rows.at(-1)!;
+    const aside = (keep: "goals" | "debts", n: number) => { r[keep] += n; bank -= n; };
+    if (day === today || (single ? paydays.has(day) : day.endsWith("-01"))) {
+      for (const g of d.goals) if (!isAway(s, g.account)) aside("goals", take(toSave, g.id, day === today ? g.pending : g.perPay));
+      for (const x of d.debts) if (!x.next && !isAway(s, x.account)) aside("debts", take(owed, x.id, day === today ? x.pending : x.perPay));
+    }
+    for (const i of items.get(day) ?? []) {
+      const amount = i.kind === "debt" ? take(owed, i.bill.id, i.bill.amount) : i.bill.amount;
+      r[comesIn(i) ? "in" : i.kind === "debt" ? "debts" : i.kind === "move" ? "sent" : "bills"] += amount;
+      bank += comesIn(i) ? amount : -amount;
+    }
+    const spend = everyday / dayOf(addDays(addMonths(month + "-01", 1), -1));
+    if (day > today) { r.everyday += spend; bank -= spend; }
+    if (bank < r.low) { r.low = bank; r.lowDate = day; }
+    r.end = bank;
+  }
+  return rows.map((r) => ({ ...r, everyday: Math.round(r.everyday), end: Math.round(r.end), low: Math.round(r.low) }));
+}
+
 export interface MonthRow { month: string; income: number; bills: number; debts: number; spending: number; kept: number }
 
 /** Leaves separate accounts out; money sent to them counts with bills, and money back from them as income. Newest first, up to a year, with empty months in between included. */

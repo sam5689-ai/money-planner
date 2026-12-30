@@ -120,6 +120,7 @@ export function slices(width: number, height: number, max: number): { top: numbe
 // ---------- talking to Claude and the photo store ----------
 
 export interface Sample {
+  (input: { role: "user" | "assistant"; content: string }[], o: { signal: AbortSignal; cache: false; onText: (x: { text: string }) => void }): Promise<{ text: string; truncated: boolean }>;
   json(input: string, o: { images: Blob[]; signal: AbortSignal }): Promise<unknown>;
   limits(): Promise<{ images?: { maxCount: number } }>;
 }

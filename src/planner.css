@@ -292,7 +292,18 @@ body { margin: 0; }
 .mp-scan { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .mp-scan input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
 .mp-scan:focus-within { outline: 3px solid var(--c1); outline-offset: 2px; }
-.mp-quick .mp-scan { margin: 12px 0 0 12px; }
+.mp-helpers { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 12px; }
+.mp-chat { width: min(640px, calc(100vw - 24px)); height: min(720px, calc(100dvh - 24px)); }
+.mp-chat > div { height: 100%; padding: 22px; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; }
+.mp-chat header { display: flex; align-items: center; gap: 8px; } .mp-chat header h2 { flex: 1; }
+.mp-turns { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; overscroll-behavior: contain; }
+.mp-turns > p { max-width: 88%; padding: 10px 14px !important; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mp-turns > .you { align-self: flex-end; background: var(--btn); color: var(--btn-ink); }
+.mp-turns > .claude { align-self: flex-start; background: var(--soft); }
+.mp-ideas { display: grid; gap: 8px; margin-top: 4px; }
+.mp .mp-ideas button { text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--soft); }
+.mp-sheet.mp-chat form { padding: 0; display: flex; gap: 8px; }
+.mp-chat form input { flex: 1; min-height: 46px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--rule); background: var(--paper); font-size: 16px !important; }
 .mp-link { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; text-decoration: underline; text-underline-offset: 3px; font-size: 13px !important; }
 .mp-what .mp-link { margin-left: 8px; color: var(--ink-2); }
 .mp-receipts { width: min(720px, calc(100vw - 24px)); }

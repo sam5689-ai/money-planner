@@ -6,6 +6,7 @@ import { defaultPayday } from "./sample";
 import { payFields, settingsForm } from "./forms";
 import { Receipts } from "./receipts";
 import { MonthChip } from "./month";
+import { Chat } from "./chat";
 import { closeSample, create, openSample, resolveConflict, toggleTheme, undo, useHash, usePlanner, useTheme, useToday, type Sync } from "./store";
 import { Fields, Icon, Sheet, readFields, type Field, type SheetSpec } from "./ui";
 import { Accounts, ShortBanner, Bills, Budgets, Debts, Goals, Overview, BankBanner, IncomeBanner, PaydayBanner, Reports, Spending, type ViewProps } from "./views";
@@ -28,6 +29,7 @@ function PlannerPage() {
   const hash = useHash();
   const [sheet, setSheet] = useState<SheetSpec | null>(null);
   const [scan, setScan] = useState<File[] | null>(null);
+  const [asking, setAsking] = useState(false);
   const plan = useMemo(() => snap.plan && upToDate(snap.plan, today), [snap.plan, today]);
   const d = useMemo(() => (plan ? derive(plan, today) : null), [plan, today]);
   const view = VIEWS.find((v) => v.id === hash) ?? VIEWS[0];
@@ -46,7 +48,7 @@ function PlannerPage() {
       </div>
     );
   }
-  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared, scan: setScan };
+  const props: ViewProps = { s: plan, d, open: setSheet, shared: snap.shared, scan: setScan, ask: () => setAsking(true) };
   return (
     <div className="mp" data-theme={theme}>
       <a href="#overview" className="mp-home" aria-label="Money Planner">£</a>
@@ -73,6 +75,7 @@ function PlannerPage() {
       </main>
       {sheet && <Sheet spec={sheet} onClose={() => setSheet(null)} />}
       {scan && <Receipts s={plan} today={today} sample={snap.sample} files={scan} onClose={() => setScan(null)} />}
+      {asking && <Chat s={plan} today={today} sample={snap.sample} onClose={() => setAsking(false)} />}
       <div className="mp-toasts" aria-live="polite">
         {snap.toast && <div key={snap.toast.key} className="mp-toast">{snap.toast.text}{snap.toast.undo && <button onClick={undo}>Undo</button>}</div>}
       </div>
